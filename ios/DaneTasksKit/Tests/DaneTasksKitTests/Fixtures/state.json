@@ -1,0 +1,87 @@
+{
+  "lists": [
+    {
+      "id": "01JEZ8K3M4N5P6Q7R8S9T0V1W2",
+      "name": "Inbox",
+      "color": null,
+      "icon": null,
+      "sort_order": 0,
+      "created_at": "2026-12-01T08:00:00Z"
+    },
+    {
+      "id": "01JEZ8K3M4N5P6Q7R8S9T0V1W3",
+      "name": "Groceries",
+      "color": "green",
+      "icon": "cart",
+      "sort_order": 1,
+      "created_at": "2026-12-01T08:05:00Z"
+    }
+  ],
+  "sections": [
+    {
+      "id": "01JEZ9A1B2C3D4E5F6G7H8J9K0",
+      "list_id": "01JEZ8K3M4N5P6Q7R8S9T0V1W3",
+      "name": "Dairy",
+      "sort_order": 0,
+      "created_at": "2026-12-01T08:06:00Z"
+    },
+    {
+      "id": "01JEZ9A1B2C3D4E5F6G7H8J9K1",
+      "list_id": "01JEZ8K3M4N5P6Q7R8S9T0V1W3",
+      "name": "Produce",
+      "sort_order": 1,
+      "created_at": "2026-12-01T08:07:00Z"
+    }
+  ],
+  "items": [
+    {
+      "id": "01JF0B2C3D4E5F6G7H8J9K0M1N",
+      "list_id": "01JEZ8K3M4N5P6Q7R8S9T0V1W2",
+      "section_id": null,
+      "title": "Call dentist",
+      "notes": "",
+      "raw_input": "remind me thu 2pm to call dentist",
+      "due_at": "2026-12-10T22:00:00Z",
+      "remind_at": "2026-12-10T22:00:00Z",
+      "priority": 2,
+      "sort_order": 0,
+      "completed_at": null,
+      "notified_at": null,
+      "created_at": "2026-12-09T19:30:00Z",
+      "updated_at": "2026-12-09T19:30:00Z"
+    },
+    {
+      "id": "01JF0B2C3D4E5F6G7H8J9K0M1P",
+      "list_id": "01JEZ8K3M4N5P6Q7R8S9T0V1W3",
+      "section_id": "01JEZ9A1B2C3D4E5F6G7H8J9K0",
+      "title": "Milk",
+      "notes": "2% if they have it",
+      "raw_input": null,
+      "due_at": null,
+      "remind_at": null,
+      "priority": 0,
+      "sort_order": 0,
+      "completed_at": null,
+      "notified_at": null,
+      "created_at": "2026-12-09T19:31:00Z",
+      "updated_at": "2026-12-09T19:31:00Z"
+    },
+    {
+      "id": "01JF0B2C3D4E5F6G7H8J9K0M1Q",
+      "list_id": "01JEZ8K3M4N5P6Q7R8S9T0V1W3",
+      "section_id": null,
+      "title": "Coffee beans",
+      "notes": "",
+      "raw_input": "groceries: coffee beans",
+      "due_at": null,
+      "remind_at": "2026-12-09T17:00:00Z",
+      "priority": 1,
+      "sort_order": 1,
+      "completed_at": "2026-12-09T18:00:00Z",
+      "notified_at": "2026-12-09T17:00:05Z",
+      "created_at": "2026-12-08T10:00:00Z",
+      "updated_at": "2026-12-09T18:00:00Z"
+    }
+  ],
+  "server_time": "2026-12-09T20:00:00Z"
+}

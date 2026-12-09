@@ -1,0 +1,6 @@
+{
+  "error": {
+    "code": "apns_disabled",
+    "message": "APNs is not configured"
+  }
+}
