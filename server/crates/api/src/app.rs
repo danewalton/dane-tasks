@@ -12,6 +12,7 @@ use tracing::Level;
 
 use dane_tasks_shared::ErrorCode;
 
+use crate::apns::PushSender;
 use crate::config::Config;
 use crate::error::ApiError;
 use crate::{auth, routes};
@@ -28,14 +29,20 @@ const SECRET_HEADERS: [HeaderName; 3] = [
 pub struct AppState {
     pub db: SqlitePool,
     pub config: Arc<Config>,
+
+    /// Sends push notifications. `None` when APNs is not configured.
+    pub push: Option<Arc<dyn PushSender>>,
 }
 
 impl AppState {
     /// Wraps an open pool (see [`crate::db::connect`]) and the loaded settings.
+    ///
+    /// Push is off. Set [`AppState::push`] to turn it on.
     pub fn new(db: SqlitePool, config: Config) -> Self {
         Self {
             db,
             config: Arc::new(config),
+            push: None,
         }
     }
 }

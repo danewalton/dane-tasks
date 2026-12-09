@@ -40,11 +40,11 @@ Run a background scheduler inside the Rust server that finds due reminders and s
 
 ## Acceptance Criteria
 
-- [ ] Unit tests for JWT generation/caching window and APNs payload serialization.
-- [ ] Scheduler tests (with mock `PushSender`) verifying:
+- [x] Unit tests for JWT generation/caching window and APNs payload serialization.
+- [x] Scheduler tests (with mock `PushSender`) verifying:
   - Due items are sent once and marked `notified_at`.
   - Transient send failure leaves `notified_at = NULL` and retries on the next tick.
   - `410 Gone` removes the stale token from `device_tokens`.
   - Snoozed items (`notified_at` cleared) fire again at the new `remind_at`.
   - Graceful cancellation stops the loop cleanly.
-- [ ] `cargo test` and `cargo clippy --all-targets -- -D warnings` pass cleanly.
+- [x] `cargo test` and `cargo clippy --all-targets -- -D warnings` pass cleanly.

@@ -3,6 +3,7 @@ use sqlx::SqlitePool;
 use dane_tasks_shared::{RegisterDeviceRequest, Timestamp};
 
 use super::StoreError;
+use crate::apns::Device;
 
 /// Saves the device token, or updates its environment if it is already saved.
 pub(crate) async fn upsert(
@@ -24,6 +25,13 @@ pub(crate) async fn upsert(
     .await?;
 
     Ok(())
+}
+
+/// Returns every registered device.
+pub(crate) async fn all(pool: &SqlitePool) -> Result<Vec<Device>, sqlx::Error> {
+    sqlx::query_as("SELECT token, environment FROM device_tokens ORDER BY token")
+        .fetch_all(pool)
+        .await
 }
 
 /// Removes the device token. Removing a token that is not saved is not an error, so an app
