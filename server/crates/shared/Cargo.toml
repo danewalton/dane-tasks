@@ -1,0 +1,27 @@
+[package]
+name = "dane-tasks-shared"
+description = "Request and response types shared by the dane-tasks server and clients"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+
+[features]
+# Lets the server read and write these types with sqlx. Clients leave it off.
+sqlx = ["dep:sqlx"]
+
+
+[dependencies]
+chrono = { workspace = true, features = ["now", "std"] }
+serde.workspace = true
+sqlx = { workspace = true, optional = true, features = ["derive"] }
+thiserror.workspace = true
+
+
+[dev-dependencies]
+serde_json.workspace = true
+
+
+[lints]
+workspace = true
