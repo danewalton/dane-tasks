@@ -15,6 +15,15 @@ pub(crate) async fn all(conn: &mut SqliteConnection) -> Result<Vec<List>, sqlx::
         .await
 }
 
+/// The Inbox list, found by name. Capture puts items here when no other list matches.
+pub(crate) async fn inbox(conn: &mut SqliteConnection) -> Result<List, StoreError> {
+    sqlx::query_as("SELECT * FROM lists WHERE name = ?")
+        .bind(INBOX_LIST_NAME)
+        .fetch_optional(conn)
+        .await?
+        .ok_or(StoreError::NotFound(Entity::List))
+}
+
 pub(crate) async fn create(
     pool: &SqlitePool,
     request: CreateListRequest,

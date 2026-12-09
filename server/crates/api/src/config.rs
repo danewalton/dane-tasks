@@ -14,6 +14,7 @@ use subtle::ConstantTimeEq;
 const DEFAULT_BIND_ADDR: &str = "0.0.0.0:8080";
 const DEFAULT_LLM_MODEL: &str = "gpt-4o-mini";
 const DEFAULT_TIMEZONE: &str = "America/Los_Angeles";
+const DEFAULT_TELEGRAM_API_BASE: &str = "https://api.telegram.org";
 
 /// All server settings. Optional features are `None` when their variables are not set.
 #[derive(Debug)]
@@ -58,6 +59,9 @@ pub struct TelegramConfig {
 
     /// The only chat the bot answers.
     pub allowed_chat_id: i64,
+
+    /// Bot API server, without the `/bot<token>` part. Tests point this at a local server.
+    pub api_base: String,
 }
 
 /// Email webhook settings. Set when both email variables are set.
@@ -157,6 +161,9 @@ fn telegram(
                 allowed_chat_id: allowed_chat_id
                     .parse()
                     .map_err(ConfigError::TelegramChatId)?,
+                api_base: env
+                    .optional("TELEGRAM_API_BASE")
+                    .unwrap_or_else(|| DEFAULT_TELEGRAM_API_BASE.to_owned()),
             }))
         }
         _ => Err(ConfigError::Incomplete {
@@ -427,6 +434,7 @@ mod tests {
 
         let telegram = config.telegram.expect("Telegram is enabled");
         assert_eq!(telegram.allowed_chat_id, -1_001_234);
+        assert_eq!(telegram.api_base, "https://api.telegram.org");
         assert!(telegram.webhook_secret.matches("telegram-secret"));
 
         let email = config.email.expect("email is enabled");

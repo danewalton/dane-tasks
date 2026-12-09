@@ -12,8 +12,10 @@ use tracing::Level;
 
 use dane_tasks_shared::ErrorCode;
 
+use crate::capture::{CaptureParser, OpenAiParser};
 use crate::config::Config;
 use crate::error::ApiError;
+use crate::webhooks::TelegramBot;
 use crate::{auth, routes};
 
 /// Headers that hold secrets. Request logging shows them as `Sensitive`.
@@ -28,14 +30,36 @@ const SECRET_HEADERS: [HeaderName; 3] = [
 pub struct AppState {
     pub db: SqlitePool,
     pub config: Arc<Config>,
+
+    /// Turns captured text into items. Tests replace it with [`AppState::with_capture_parser`].
+    pub capture: Arc<dyn CaptureParser>,
+
+    /// Sends Telegram replies. `None` when Telegram is not configured.
+    pub(crate) telegram: Option<Arc<TelegramBot>>,
 }
 
 impl AppState {
     /// Wraps an open pool (see [`crate::db::connect`]) and the loaded settings.
     pub fn new(db: SqlitePool, config: Config) -> Self {
+        // One HTTP client shares its connection pool between the LLM and Telegram calls.
+        let http = reqwest::Client::new();
         Self {
+            capture: Arc::new(OpenAiParser::new(http.clone(), &config.llm)),
+            telegram: config
+                .telegram
+                .as_ref()
+                .map(|telegram| Arc::new(TelegramBot::new(http, telegram))),
             db,
             config: Arc::new(config),
+        }
+    }
+
+    /// Uses `parser` for capture instead of the LLM, for example a fixed parser in tests.
+    #[must_use]
+    pub fn with_capture_parser(self, parser: Arc<dyn CaptureParser>) -> Self {
+        Self {
+            capture: parser,
+            ..self
         }
     }
 }

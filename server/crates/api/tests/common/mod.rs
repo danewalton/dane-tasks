@@ -9,6 +9,8 @@
 )]
 
 use std::collections::HashMap;
+use std::fmt;
+use std::sync::Arc;
 
 use axum::Router;
 use axum::body::Body;
@@ -19,6 +21,7 @@ use sqlx::SqlitePool;
 use tempfile::TempDir;
 use tower::ServiceExt as _;
 
+use dane_tasks_api::capture::{BoxFuture, CaptureParser, ParseError, ParseInput, ParsedItem};
 use dane_tasks_api::{AppState, Config, db, router};
 use dane_tasks_shared::{
     ErrorBody, ErrorCode, INBOX_LIST_NAME, Item, List, Section, StateResponse,
@@ -58,6 +61,14 @@ impl TestApp {
 
     pub(crate) async fn with_config(config: Config) -> Self {
         Self::with_state(config, AppState::new).await
+    }
+
+    /// Uses `parser` for capture instead of the real LLM.
+    pub(crate) async fn with_parser(config: Config, parser: Arc<dyn CaptureParser>) -> Self {
+        Self::with_state(config, |pool, config| {
+            AppState::new(pool, config).with_capture_parser(parser)
+        })
+        .await
     }
 
     /// Opens a fresh database and lets `build` create the state, for tests that need to
@@ -183,6 +194,40 @@ impl TestApp {
             .await
             .expect_status(StatusCode::CREATED)
             .json()
+    }
+}
+
+type ParseFn = dyn Fn(&ParseInput) -> Result<Vec<ParsedItem>, ParseError> + Send + Sync;
+
+/// A capture parser that runs a closure instead of calling an LLM.
+pub(crate) fn parser(
+    parse: impl Fn(&ParseInput) -> Result<Vec<ParsedItem>, ParseError> + Send + Sync + 'static,
+) -> Arc<dyn CaptureParser> {
+    Arc::new(FnParser(Box::new(parse)))
+}
+
+/// A parsed item with only a title.
+pub(crate) fn parsed(title: &str) -> ParsedItem {
+    ParsedItem {
+        title: title.to_owned(),
+        ..ParsedItem::default()
+    }
+}
+
+struct FnParser(Box<ParseFn>);
+
+impl fmt::Debug for FnParser {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("FnParser")
+    }
+}
+
+impl CaptureParser for FnParser {
+    fn parse<'a>(
+        &'a self,
+        input: &'a ParseInput,
+    ) -> BoxFuture<'a, Result<Vec<ParsedItem>, ParseError>> {
+        Box::pin(async move { (self.0)(input) })
     }
 }
 

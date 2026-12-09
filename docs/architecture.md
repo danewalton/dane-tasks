@@ -138,6 +138,8 @@ All `/api/*` routes require `Authorization: Bearer <API_TOKEN>` (except webhook 
     ```
   - Each entry in `items` is a full item object (the example above is shortened).
   - If the LLM call fails, the server still saves the text as one `Inbox` item and adds an optional `"warning": "<short reason>"` field to the response. The field is left out when parsing succeeds.
+  - Blank `text` returns `400`. An unknown or missing `timezone` falls back to `DEFAULT_TIMEZONE`.
+  - Every item stores the original `text` in `raw_input`. An unknown list name puts the item in `Inbox` with no section. A known list with an unknown section keeps the list with `section_id = null`.
 
 ### Lists & Sections
 
@@ -169,8 +171,17 @@ All `/api/*` routes require `Authorization: Bearer <API_TOKEN>` (except webhook 
 
 ### Optional Webhook Channels
 
+Each route returns `404` when its settings are not configured, and `401` when the secret header is missing or wrong.
+
 - `POST /api/webhooks/telegram` — verified via `X-Telegram-Bot-Api-Secret-Token` and allowed chat ID.
+  - Updates from any other chat are ignored with `200`, so Telegram does not retry them.
+  - Plain text is captured. The bot replies with the saved items and an Undo button.
+  - `/today` lists open items due before tomorrow (local time), and `/inbox` lists open `Inbox` items. Each listed item gets a Done button.
+  - Button `callback_data` (Telegram allows 64 bytes): `done:<item_id>` completes the item. `undo:<first_id>-<last_id>` (or `undo:<id>` for one item) deletes the items in that id range that share the capture's `raw_input`.
 - `POST /api/webhooks/email` — verified via `X-Webhook-Secret` and allowed sender list (e.g., from a Cloudflare Email Worker).
+  - Request: `{ "from": "Name <me@example.com>", "subject": "...", "body": "..." }`. `subject` and `body` are optional. `from` may be a bare address or `Name <address>`, and is matched case-insensitively.
+  - A sender not in `EMAIL_ALLOWED_SENDERS` returns `401`.
+  - The capture text is the subject, a blank line, and the first 2,000 characters of the body. The response is the same as `POST /api/capture` (`201`).
 
 ## 4. APNs Notification Payload
 
@@ -221,6 +232,7 @@ iOS registers category `REMINDER_ACTIONS` with actions:
 | `TELEGRAM_BOT_TOKEN` | No | Enables Telegram capture replies |
 | `TELEGRAM_WEBHOOK_SECRET` | No | Verifies Telegram webhook requests |
 | `TELEGRAM_ALLOWED_CHAT_ID` | No | Restricts bot to your chat ID |
+| `TELEGRAM_API_BASE` | No | Telegram Bot API URL. Default `https://api.telegram.org`; tests point it at a mock server |
 | `EMAIL_WEBHOOK_SECRET` | No | Verifies email-to-task webhook |
 | `EMAIL_ALLOWED_SENDERS` | No | Comma-separated allowed sender emails |
 

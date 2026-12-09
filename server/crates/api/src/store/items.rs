@@ -55,6 +55,36 @@ pub(crate) async fn open_and_completed_since(
     .await
 }
 
+/// Open items due before `before`, soonest first. Used for "due today or overdue".
+pub(crate) async fn open_due_before(
+    pool: &SqlitePool,
+    before: Timestamp,
+) -> Result<Vec<Item>, sqlx::Error> {
+    sqlx::query_as(
+        "SELECT * FROM items
+         WHERE completed_at IS NULL AND due_at IS NOT NULL AND due_at < ?
+         ORDER BY due_at, id",
+    )
+    .bind(before)
+    .fetch_all(pool)
+    .await
+}
+
+/// Open items in one list, oldest first.
+pub(crate) async fn open_in_list(
+    pool: &SqlitePool,
+    list_id: &ListId,
+) -> Result<Vec<Item>, sqlx::Error> {
+    sqlx::query_as(
+        "SELECT * FROM items
+         WHERE completed_at IS NULL AND list_id = ?
+         ORDER BY sort_order, created_at, id",
+    )
+    .bind(list_id)
+    .fetch_all(pool)
+    .await
+}
+
 pub(crate) async fn create(pool: &SqlitePool, item: NewItem) -> Result<Item, StoreError> {
     let mut tx = begin_write(pool).await?;
     let item = insert(&mut tx, item).await?;
@@ -210,6 +240,33 @@ pub(crate) async fn delete(pool: &SqlitePool, id: &ItemId) -> Result<(), StoreEr
         return Err(StoreError::NotFound(Entity::Item));
     }
     Ok(())
+}
+
+/// Deletes the items that one capture created and returns how many were deleted.
+///
+/// `first` and `last` are the smallest and largest ids of that capture. ULIDs sort by time,
+/// so the capture's items all fall in that range. To skip an item from another capture
+/// that was created in the same few milliseconds, only items with the same `raw_input` as
+/// `first` (or `last`, if `first` is gone) are deleted.
+pub(crate) async fn delete_capture(
+    pool: &SqlitePool,
+    first: &ItemId,
+    last: &ItemId,
+) -> Result<u64, sqlx::Error> {
+    let result = sqlx::query(
+        "DELETE FROM items
+         WHERE id BETWEEN ?1 AND ?2
+           AND raw_input = (
+               SELECT raw_input FROM items WHERE id IN (?1, ?2) AND raw_input IS NOT NULL
+               LIMIT 1
+           )",
+    )
+    .bind(first)
+    .bind(last)
+    .execute(pool)
+    .await?;
+
+    Ok(result.rows_affected())
 }
 
 async fn find(conn: &mut SqliteConnection, id: &ItemId) -> Result<Item, StoreError> {
