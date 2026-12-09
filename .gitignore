@@ -1,0 +1,25 @@
+# Rust
+/target/
+**/*.rs.bk
+
+# Swift / Xcode
+.build/
+DerivedData/
+*.xcuserdata/
+*.xcscmblueprint
+*.xccheckout
+
+# Local secrets & runtime data
+.env
+.env.*
+!.env.example
+*.p8
+*.pem
+data/
+*.db
+*.db-wal
+*.db-shm
+
+# OS / Editor
+.DS_Store
+*.swp

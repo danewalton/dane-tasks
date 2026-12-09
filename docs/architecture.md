@@ -1,0 +1,198 @@
+# Architecture & Shared Contract
+
+All components build against the schema, HTTP API, and APNs payloads defined here. Keep changes to this contract in sync across server, CLI, and iOS.
+
+## 1. Core Design Decisions
+
+- **Single source of truth:** SQLite (WAL mode) on the Synology NAS.
+- **No Apple Reminders sync:** The iOS app talks directly to this server and caches the latest state locally for fast launch.
+- **Separate `due_at` and `remind_at`:** `due_at` is when a task is due; `remind_at` is when APNs should ping you. Both are stored as UTC ISO-8601 (`YYYY-MM-DDTHH:MM:SSZ`).
+- **Keep `raw_input`:** Every LLM-parsed item stores the original text so a bad parse never loses what you typed.
+- **Single-user auth:** One long random bearer token (`Authorization: Bearer <API_TOKEN>`) over HTTPS via Cloudflare Tunnel.
+
+## 2. SQLite Schema
+
+```sql
+PRAGMA journal_mode = WAL;
+PRAGMA foreign_keys = ON;
+
+CREATE TABLE lists (
+  id          TEXT PRIMARY KEY,              -- ULID
+  name        TEXT NOT NULL UNIQUE,
+  color       TEXT,                          -- optional hex or semantic name
+  icon        TEXT,                          -- optional SF Symbol name
+  sort_order  INTEGER NOT NULL DEFAULT 0,
+  created_at  TEXT NOT NULL
+);
+
+CREATE TABLE sections (
+  id          TEXT PRIMARY KEY,              -- ULID
+  list_id     TEXT NOT NULL REFERENCES lists(id) ON DELETE CASCADE,
+  name        TEXT NOT NULL,
+  sort_order  INTEGER NOT NULL DEFAULT 0,
+  created_at  TEXT NOT NULL,
+  UNIQUE(list_id, name)
+);
+
+CREATE TABLE items (
+  id           TEXT PRIMARY KEY,             -- ULID
+  list_id      TEXT NOT NULL REFERENCES lists(id) ON DELETE CASCADE,
+  section_id   TEXT REFERENCES sections(id) ON DELETE SET NULL,
+  title        TEXT NOT NULL,
+  notes        TEXT NOT NULL DEFAULT '',
+  raw_input    TEXT,
+  due_at       TEXT,                         -- UTC ISO-8601
+  remind_at    TEXT,                         -- UTC ISO-8601
+  priority     INTEGER NOT NULL DEFAULT 0,   -- 0=none, 1=low, 2=med, 3=high
+  sort_order   INTEGER NOT NULL DEFAULT 0,
+  completed_at TEXT,                         -- NULL when open
+  notified_at  TEXT,                         -- set when APNs push succeeds
+  created_at   TEXT NOT NULL,
+  updated_at   TEXT NOT NULL
+);
+
+CREATE TABLE device_tokens (
+  token        TEXT PRIMARY KEY,
+  environment  TEXT NOT NULL CHECK (environment IN ('sandbox', 'production')),
+  updated_at   TEXT NOT NULL
+);
+
+CREATE INDEX idx_items_list_section ON items(list_id, section_id, sort_order);
+CREATE INDEX idx_items_due_notify ON items(remind_at)
+  WHERE completed_at IS NULL AND notified_at IS NULL AND remind_at IS NOT NULL;
+```
+
+Default seeded list on first boot: `Inbox` (`sort_order = 0`).
+
+## 3. HTTP API Contract
+
+All `/api/*` routes require `Authorization: Bearer <API_TOKEN>` (except webhook routes, which verify their own webhook secret). `/healthz` is unauthenticated.
+
+### Error Response Format
+
+```json
+{
+  "error": {
+    "code": "not_found",
+    "message": "Item not found"
+  }
+}
+```
+
+### Health
+
+- `GET /healthz` → `200 { "status": "ok" }`
+
+### Full State Snapshot (iOS Launch / Refresh)
+
+- `GET /api/state`
+  - Optional query: `?include_completed_since=<ISO-8601>` (defaults to last 24h of completed items plus all open items).
+  - Response `200`:
+    ```json
+    {
+      "lists": [],
+      "sections": [],
+      "items": [],
+      "server_time": "2026-12-09T20:00:00Z"
+    }
+    ```
+
+### Natural-Language Capture
+
+- `POST /api/capture`
+  - Request:
+    ```json
+    {
+      "text": "groceries: milk, eggs; also remind me thu 2pm to call dentist",
+      "timezone": "America/Los_Angeles",
+      "source": "cli"
+    }
+    ```
+  - Response `201`:
+    ```json
+    {
+      "items": [
+        { "id": "...", "list_id": "...", "section_id": null, "title": "Milk", "raw_input": "..." }
+      ]
+    }
+    ```
+
+### Lists & Sections
+
+- `POST /api/lists` — `{ name, color?, icon?, sort_order? }` → `201`
+- `PATCH /api/lists/:id` — partial update → `200`
+- `DELETE /api/lists/:id` — deletes list (cannot delete `Inbox`, returns `400`) → `204`
+- `POST /api/sections` — `{ list_id, name, sort_order? }` → `201`
+- `PATCH /api/sections/:id` — partial update → `200`
+- `DELETE /api/sections/:id` — deletes section (items stay in list with `section_id = NULL`) → `204`
+
+### Items
+
+- `POST /api/items` — direct create `{ list_id, section_id?, title, notes?, due_at?, remind_at?, priority? }` → `201`
+- `PATCH /api/items/:id` — partial update for title, notes, `list_id`, `section_id`, `due_at`, `remind_at`, `priority`, `sort_order`, `completed_at`.
+  - **Rule:** If `remind_at` is updated to a new timestamp, the server clears `notified_at = NULL` so the snoozed/rescheduled reminder fires again.
+- `POST /api/items/:id/complete` — sets `completed_at = now` → `200`
+- `POST /api/items/:id/snooze` — `{ "minutes": 60 }` or `{ "until": "<ISO-8601>" }` → updates `remind_at` and clears `notified_at` → `200`
+- `DELETE /api/items/:id` → `204`
+
+### Device Tokens (APNs)
+
+- `POST /api/devices` — `{ "token": "<hex>", "environment": "sandbox" | "production" }` → `204`
+- `DELETE /api/devices/:token` → `204`
+
+### Optional Webhook Channels
+
+- `POST /api/webhooks/telegram` — verified via `X-Telegram-Bot-Api-Secret-Token` and allowed chat ID.
+- `POST /api/webhooks/email` — verified via `X-Webhook-Secret` and allowed sender list (e.g., from a Cloudflare Email Worker).
+
+## 4. APNs Notification Payload
+
+Sent over HTTP/2 to `https://api.sandbox.push.apple.com/3/device/<token>` or `https://api.push.apple.com/3/device/<token>`:
+
+- Headers:
+  - `authorization: bearer <ES256 JWT>`
+  - `apns-topic: <APPLE_BUNDLE_ID>`
+  - `apns-push-type: alert`
+  - `apns-priority: 10`
+- Body:
+  ```json
+  {
+    "aps": {
+      "alert": {
+        "title": "Call dentist",
+        "subtitle": "Personal",
+        "body": "Notes preview if present"
+      },
+      "sound": "default",
+      "category": "REMINDER_ACTIONS",
+      "interruption-level": "time-sensitive"
+    },
+    "item_id": "<ULID>"
+  }
+  ```
+
+iOS registers category `REMINDER_ACTIONS` with actions:
+- `COMPLETE` — calls `POST /api/items/:id/complete`
+- `SNOOZE_1H` — calls `POST /api/items/:id/snooze` with `{ "minutes": 60 }`
+- `SNOOZE_TOMORROW` — calls `POST /api/items/:id/snooze` with tomorrow 09:00 local time
+
+## 5. Server Environment Variables
+
+| Variable | Required | Purpose |
+| :--- | :--- | :--- |
+| `BIND_ADDR` | No (`0.0.0.0:8080`) | HTTP listen address |
+| `DATABASE_URL` | Yes | SQLite path, e.g. `sqlite:///data/tasks.db?mode=rwc` |
+| `API_TOKEN` | Yes | Bearer token for `/api/*` |
+| `LLM_API_BASE` | Yes | OpenAI-compatible API base URL |
+| `LLM_API_KEY` | Yes | API key for capture parsing |
+| `LLM_MODEL` | No (`gpt-4o-mini`) | Fast structured-output model |
+| `DEFAULT_TIMEZONE` | No (`America/Los_Angeles`) | Fallback IANA timezone |
+| `APNS_KEY_PATH` | No (disables push if unset) | Path to Apple `.p8` Auth Key |
+| `APNS_KEY_ID` | If APNs enabled | 10-char Apple Key ID |
+| `APNS_TEAM_ID` | If APNs enabled | 10-char Apple Team ID |
+| `APNS_BUNDLE_ID` | If APNs enabled | iOS app bundle identifier |
+| `TELEGRAM_BOT_TOKEN` | No | Enables Telegram capture replies |
+| `TELEGRAM_WEBHOOK_SECRET` | No | Verifies Telegram webhook requests |
+| `TELEGRAM_ALLOWED_CHAT_ID` | No | Restricts bot to your chat ID |
+| `EMAIL_WEBHOOK_SECRET` | No | Verifies email-to-task webhook |
+| `EMAIL_ALLOWED_SENDERS` | No | Comma-separated allowed sender emails |
