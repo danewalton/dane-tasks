@@ -1,0 +1,67 @@
+# dane-tasks on a Synology NAS (Container Manager) with a Cloudflare Tunnel.
+#
+# Put this file and your `.env` (copied from `.env.example`) in the same folder, for
+# example /volume1/docker/dane-tasks/deploy. See README.md for the full setup.
+#
+# Nothing is published on the NAS's network. `cloudflared` reaches the app over the
+# private Compose network at http://app:8080, and Cloudflare forwards your public
+# hostname through the tunnel.
+
+name: dane-tasks
+
+services:
+  app:
+    # Builds from the repository (context is the repo root). To use an image you built
+    # elsewhere with `docker buildx`, set APP_IMAGE in .env and run `docker compose pull`
+    # or `docker load` instead of building.
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    image: ${APP_IMAGE:-dane-tasks:latest}
+    # Values come from `.env` next to this file. Compose reads that file for `${...}`
+    # values, and only the variables listed here reach the container, so the tunnel
+    # token stays out of the app. This avoids `env_file` options that the Compose
+    # version in Synology Container Manager may not support.
+    environment:
+      # Fixed inside the container: the healthcheck uses port 8080, and the data folder
+      # below is mounted at /data.
+      BIND_ADDR: 0.0.0.0:8080
+      DATABASE_URL: sqlite:///data/tasks.db?mode=rwc
+      API_TOKEN: ${API_TOKEN:?set API_TOKEN in .env}
+      LLM_API_BASE: ${LLM_API_BASE:?set LLM_API_BASE in .env}
+      LLM_API_KEY: ${LLM_API_KEY:?set LLM_API_KEY in .env}
+      LLM_MODEL: ${LLM_MODEL:-}
+      DEFAULT_TIMEZONE: ${DEFAULT_TIMEZONE:-}
+      APNS_KEY_PATH: ${APNS_KEY_PATH:-}
+      APNS_KEY_ID: ${APNS_KEY_ID:-}
+      APNS_TEAM_ID: ${APNS_TEAM_ID:-}
+      APNS_BUNDLE_ID: ${APNS_BUNDLE_ID:-}
+      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
+      TELEGRAM_WEBHOOK_SECRET: ${TELEGRAM_WEBHOOK_SECRET:-}
+      TELEGRAM_ALLOWED_CHAT_ID: ${TELEGRAM_ALLOWED_CHAT_ID:-}
+      EMAIL_WEBHOOK_SECRET: ${EMAIL_WEBHOOK_SECRET:-}
+      EMAIL_ALLOWED_SENDERS: ${EMAIL_ALLOWED_SENDERS:-}
+      RUST_LOG: ${RUST_LOG:-info}
+    volumes:
+      # Holds tasks.db (plus its -wal and -shm files) and AuthKey.p8. The container runs
+      # as UID/GID 65532, so this folder must be owned by 65532:65532 on the NAS.
+      - ${DATA_DIR:-/volume1/docker/dane-tasks/data}:/data
+    restart: unless-stopped
+    # No published ports by default. Uncomment to reach the app from the NAS itself,
+    # for example `curl http://127.0.0.1:8080/healthz` over SSH.
+    # ports:
+    #   - "127.0.0.1:8080:8080"
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/busybox", "wget", "-q", "-O", "/dev/null", "-T", "3", "http://127.0.0.1:8080/healthz"]
+      interval: 30s
+      timeout: 5s
+      start_period: 10s
+      retries: 3
+
+  cloudflared:
+    image: cloudflare/cloudflared:latest
+    command: tunnel --no-autoupdate run --token ${CLOUDFLARE_TUNNEL_TOKEN:?set CLOUDFLARE_TUNNEL_TOKEN in .env}
+    depends_on:
+      app:
+        condition: service_healthy
+    restart: unless-stopped
