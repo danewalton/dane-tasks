@@ -68,6 +68,12 @@ Default seeded list on first boot: `Inbox` (`sort_order = 0`).
 
 All `/api/*` routes require `Authorization: Bearer <API_TOKEN>` (except webhook routes, which verify their own webhook secret). `/healthz` is unauthenticated.
 
+### JSON Conventions
+
+- List, section, and item objects use the same `snake_case` field names as their table columns in section 2. Nullable columns are sent as `null`, not left out.
+- Timestamps in responses are UTC strings in the form `YYYY-MM-DDTHH:MM:SSZ`. Requests may send any RFC 3339 timestamp (for example `2026-12-10T09:00:00-08:00`); the server converts it to UTC before storing it.
+- Create, update, `/complete`, and `/snooze` endpoints return the full object that was created or changed.
+
 ### Error Response Format
 
 ```json
@@ -116,6 +122,8 @@ All `/api/*` routes require `Authorization: Bearer <API_TOKEN>` (except webhook 
       ]
     }
     ```
+  - Each entry in `items` is a full item object (the example above is shortened).
+  - If the LLM call fails, the server still saves the text as one `Inbox` item and adds an optional `"warning": "<short reason>"` field to the response. The field is left out when parsing succeeds.
 
 ### Lists & Sections
 
@@ -139,6 +147,7 @@ All `/api/*` routes require `Authorization: Bearer <API_TOKEN>` (except webhook 
 
 - `POST /api/devices` — `{ "token": "<hex>", "environment": "sandbox" | "production" }` → `204`
 - `DELETE /api/devices/:token` → `204`
+- `POST /api/devices/test-push` — sends a test alert to every registered device → `200 { "sent": 1, "failed": 0, "removed": 0 }` (`removed` counts stale tokens that Apple rejected and the server deleted). Returns `503` with error code `apns_disabled` when APNs is not configured.
 
 ### Optional Webhook Channels
 
