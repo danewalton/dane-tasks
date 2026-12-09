@@ -11,12 +11,13 @@ mod devices;
 mod health;
 mod items;
 mod lists;
+mod quick_add;
 mod sections;
 mod state;
 
 /// Routes that need no authentication.
 pub(crate) fn public() -> Router<AppState> {
-    health::routes()
+    health::routes().merge(quick_add::routes())
 }
 
 /// Webhook routes under `/api/webhooks/*`.

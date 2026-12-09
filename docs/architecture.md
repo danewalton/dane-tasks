@@ -68,7 +68,7 @@ The server sets `journal_mode = WAL`, `foreign_keys = ON`, `synchronous = NORMAL
 
 ## 3. HTTP API Contract
 
-All `/api/*` routes require `Authorization: Bearer <API_TOKEN>` (except webhook routes, which verify their own webhook secret). `/healthz` is unauthenticated.
+All `/api/*` routes require `Authorization: Bearer <API_TOKEN>` (except webhook routes, which verify their own webhook secret). `/healthz` and `/quick-add` are unauthenticated.
 
 ### JSON Conventions
 
@@ -102,6 +102,10 @@ All `/api/*` routes require `Authorization: Bearer <API_TOKEN>` (except webhook 
 ### Health
 
 - `GET /healthz` → `200 { "status": "ok" }`
+
+### Quick-Add Page
+
+- `GET /quick-add` → `200` static HTML page (optional `?q=<text>` prefills the box). It is unauthenticated and holds no secrets; it is meant to sit behind Cloudflare Access. The page asks for the API token once, keeps it in the browser's `localStorage`, and only sends `POST /api/capture` with `source: "web"` when you press Enter, so loading or prefetching it never changes data.
 
 ### Full State Snapshot (iOS Launch / Refresh)
 
