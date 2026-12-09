@@ -15,6 +15,9 @@ anyhow = "1.0"
 axum = { version = "0.8", default-features = false }
 chrono = { version = "0.4", default-features = false }
 chrono-tz = { version = "0.10", default-features = false }
+clap = { version = "4.6", default-features = false }
+iana-time-zone = "0.1"
+reqwest = { version = "0.13", default-features = false }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 sqlx = { version = "0.9", default-features = false }
@@ -23,12 +26,14 @@ tempfile = "3.27"
 thiserror = "2.0"
 tokio = { version = "1.54", default-features = false }
 tokio-util = { version = "0.7", default-features = false }
+toml = { version = "1.2", default-features = false }
 tower = { version = "0.5", default-features = false }
 tower-http = { version = "0.7", default-features = false }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", default-features = false }
 ulid = "3.0"
 
+dane-tasks-api = { path = "crates/api" }
 dane-tasks-shared = { path = "crates/shared" }
 
 

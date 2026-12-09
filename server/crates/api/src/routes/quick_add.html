@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>Quick add</title>
+<style>
+  body { font: 16px system-ui, sans-serif; max-width: 40rem; margin: 3rem auto; padding: 0 1rem; }
+  input { width: 100%; box-sizing: border-box; font: inherit; padding: 0.6rem; }
+  #status { margin-top: 0.8rem; white-space: pre-line; }
+  .error { color: #b00020; }
+  button { margin-top: 2rem; font: inherit; }
+</style>
+</head>
+<body>
+<!-- This page holds no secrets. The token is typed once and kept in this browser's
+     localStorage. Loading the page never changes anything; only pressing Enter sends a POST. -->
+<form id="form">
+  <input id="text" name="q" autocomplete="off" autofocus placeholder="milk, eggs; call dentist thu 2pm">
+</form>
+<div id="status"></div>
+<button id="forget" type="button">Forget token</button>
+<script>
+"use strict";
+const TOKEN_KEY = "dane-tasks-token";
+const form = document.getElementById("form");
+const input = document.getElementById("text");
+const status = document.getElementById("status");
+
+input.value = new URLSearchParams(location.search).get("q") || "";
+
+function show(message, isError) {
+  status.textContent = message;
+  status.className = isError ? "error" : "";
+}
+
+function token() {
+  let value = localStorage.getItem(TOKEN_KEY);
+  if (!value) {
+    value = (prompt("Server API token (saved in this browser):") || "").trim();
+    if (value) localStorage.setItem(TOKEN_KEY, value);
+  }
+  return value;
+}
+
+document.getElementById("forget").addEventListener("click", () => {
+  localStorage.removeItem(TOKEN_KEY);
+  show("Token forgotten.", false);
+});
+
+form.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const text = input.value.trim();
+  const bearer = token();
+  if (!text || !bearer) return;
+
+  input.disabled = true;
+  show("Saving...", false);
+  try {
+    const response = await fetch("/api/capture", {
+      method: "POST",
+      headers: { "Authorization": "Bearer " + bearer, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        text,
+        timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+        source: "web",
+      }),
+    });
+    const body = await response.json().catch(() => null);
+    if (!response.ok) {
+      // A wrong token would fail every time, so ask for it again next time.
+      if (response.status === 401) localStorage.removeItem(TOKEN_KEY);
+      const message = body && body.error ? body.error.message : response.statusText;
+      show("Not saved: " + message, true);
+      return;
+    }
+    const lines = body.items.map((item) => "Added: " + item.title);
+    if (body.warning) lines.push("Warning: " + body.warning);
+    show(lines.join("\n"), false);
+    input.value = "";
+    // Drop ?q= so reloading the page does not offer the same text again.
+    history.replaceState(null, "", location.pathname);
+  } catch (error) {
+    show("Not saved: " + error, true);
+  } finally {
+    input.disabled = false;
+    input.focus();
+  }
+});
+</script>
+</body>
+</html>

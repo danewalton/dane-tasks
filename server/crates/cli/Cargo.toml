@@ -1,0 +1,40 @@
+[package]
+name = "dane-tasks-cli"
+description = "rem: command-line client for the dane-tasks server"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+
+[[bin]]
+name = "rem"
+path = "src/main.rs"
+
+
+[dependencies]
+anyhow.workspace = true
+chrono = { workspace = true, features = ["now", "std"] }
+chrono-tz = { workspace = true, features = ["std"] }
+clap = { workspace = true, features = ["derive", "error-context", "help", "std", "usage"] }
+iana-time-zone.workspace = true
+reqwest = { workspace = true, features = ["json", "rustls"] }
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true, features = ["macros", "rt"] }
+toml = { workspace = true, features = ["display", "parse", "serde", "std"] }
+
+dane-tasks-shared.workspace = true
+
+
+[dev-dependencies]
+axum = { workspace = true, features = ["http1", "json", "tokio"] }
+tempfile.workspace = true
+tokio = { workspace = true, features = ["net"] }
+
+dane-tasks-api.workspace = true
+
+
+[lints]
+workspace = true
