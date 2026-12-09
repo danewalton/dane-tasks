@@ -1,0 +1,13 @@
+{
+  "aps": {
+    "alert": {
+      "title": "Call dentist",
+      "subtitle": "Personal",
+      "body": "Notes preview if present"
+    },
+    "sound": "default",
+    "category": "REMINDER_ACTIONS",
+    "interruption-level": "time-sensitive"
+  },
+  "item_id": "01JF0B2C3D4E5F6G7H8J9K0M1N"
+}

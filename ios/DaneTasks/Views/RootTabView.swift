@@ -1,0 +1,50 @@
+import DaneTasksKit
+import SwiftUI
+
+struct RootTabView: View {
+    @Environment(TaskStore.self) private var store
+    @Environment(AppSettings.self) private var settings
+    @Environment(AppRouter.self) private var router
+    @Environment(\.scenePhase) private var scenePhase
+
+    var body: some View {
+        @Bindable var router = router
+        TabView(selection: $router.selectedTab) {
+            NavigationStack { InboxView() }
+                .tabItem { Label("Inbox", systemImage: "tray") }
+                .tag(AppTab.inbox)
+            NavigationStack { TodayView() }
+                .tabItem { Label("Today", systemImage: "star") }
+                .tag(AppTab.today)
+            NavigationStack { ListsOverviewView() }
+                .tabItem { Label("Lists", systemImage: "list.bullet") }
+                .tag(AppTab.lists)
+            NavigationStack { SettingsView() }
+                .tabItem { Label("Settings", systemImage: "gear") }
+                .tag(AppTab.settings)
+        }
+        .sheet(isPresented: $router.isCapturing) {
+            QuickCaptureSheet()
+        }
+        .sheet(item: $router.editingItem) { route in
+            ItemEditorSheet(itemID: route.id)
+        }
+        .storeAlert()
+        .onChange(of: scenePhase, initial: true) { _, phase in
+            // Launch shows the cached state at once; this fetches fresh state
+            // and sends anything waiting in the outbox.
+            guard phase == .active else { return }
+            Task { await store.refresh() }
+        }
+        .task {
+            if !settings.isConfigured {
+                router.selectedTab = .settings
+            }
+        }
+    }
+}
+
+#Preview {
+    RootTabView()
+        .appEnvironment(.preview())
+}

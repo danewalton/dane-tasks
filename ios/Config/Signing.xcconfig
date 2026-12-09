@@ -1,0 +1,15 @@
+// Signing for the DaneTasks app target.
+//
+// Don't edit this file for your own account. Create Config/Signing.local.xcconfig
+// (git-ignored) with your values; it overrides the placeholders below:
+//
+//   PRODUCT_BUNDLE_IDENTIFIER = com.yourname.danetasks
+//   DEVELOPMENT_TEAM = ABCDE12345
+//
+// The bundle ID must match APNS_BUNDLE_ID on the server.
+
+PRODUCT_BUNDLE_IDENTIFIER = com.example.danetasks
+DEVELOPMENT_TEAM =
+CODE_SIGN_STYLE = Automatic
+
+#include? "Signing.local.xcconfig"

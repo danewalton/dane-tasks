@@ -1,0 +1,573 @@
+import Foundation
+import Observation
+
+public enum CaptureOutcome: Hashable, Sendable {
+    /// The server parsed the text. `warning` is set when it fell back to one Inbox item.
+    case created(items: [TaskItem], warning: String?)
+    /// The server was unreachable; the text waits in the outbox.
+    case queued(entryID: UUID, placeholderID: String)
+    /// The server rejected the text.
+    case failed(message: String)
+}
+
+public struct OutboxReplayReport: Hashable, Sendable {
+    public var sent = 0
+    /// Entries the server rejected for good (for example 404 for a deleted item).
+    public var dropped: [OutboxEntry] = []
+    /// Set when replay stopped early on a temporary failure.
+    public var stoppedError: String?
+    /// True when another replay was already running, so this call did nothing.
+    public var skipped = false
+
+    public init() {}
+}
+
+/// The single source of state for all screens.
+///
+/// Flow for a change such as "complete item":
+/// 1. Apply it to `state` at once and save the cache (optimistic update).
+/// 2. Send it to the server and apply the object the server returns.
+/// 3. If the server rejects it (4xx), undo the local change and show an alert.
+///    If the server can't be reached, keep the local change and, for complete,
+///    snooze, and capture, add it to the outbox for later replay.
+///
+/// `refresh()` first replays the outbox, then loads `GET /api/state`, then
+/// re-applies whatever is still queued so a pending change does not flicker back.
+@MainActor
+@Observable
+public final class TaskStore {
+    public private(set) var state: AppState
+    public private(set) var outbox: [OutboxEntry]
+    public private(set) var isRefreshing = false
+    public private(set) var lastSyncAt: Date?
+    /// Last background sync problem, shown quietly (not as an alert).
+    public private(set) var syncError: String?
+    /// A failed user action to show in an alert. The view clears it.
+    public var alertMessage: String?
+
+    public nonisolated let api: any TasksAPI
+
+    private let cache: LocalCache?
+    private let now: @Sendable () -> Date
+    @ObservationIgnored private var isReplaying = false
+    /// Bumped on every local change, so `refresh` can tell when a snapshot is stale.
+    @ObservationIgnored private var revision = 0
+    /// Queued captures that the user undid while they were being sent.
+    @ObservationIgnored private var undoneEntryIDs: Set<UUID> = []
+    @ObservationIgnored private var sendingEntryID: UUID?
+    /// Item IDs created by replayed captures, so Undo still works after replay.
+    @ObservationIgnored private var replayedCaptures: [UUID: [String]] = [:]
+
+    /// - Parameter initialState: used instead of the cache, for previews.
+    public init(
+        api: any TasksAPI,
+        cache: LocalCache?,
+        initialState: AppState? = nil,
+        now: @escaping @Sendable () -> Date = { Date() }
+    ) {
+        self.api = api
+        self.cache = cache
+        self.now = now
+        state = initialState ?? cache?.loadState() ?? .empty
+        outbox = cache?.loadOutbox() ?? []
+    }
+
+    // MARK: - Queries
+
+    public func todayItems(calendar: Calendar = .current) -> [TaskItem] {
+        state.todayItems(now: now(), calendar: calendar)
+    }
+
+    public var currentDate: Date { now() }
+
+    // MARK: - Sync
+
+    /// Sends queued changes, then reloads the full state from the server.
+    public func refresh() async {
+        guard !isRefreshing else { return }
+        isRefreshing = true
+        defer { isRefreshing = false }
+
+        _ = await replayOutbox()
+
+        // A local change can land while the snapshot is in flight. The snapshot
+        // may miss it, and applying it would undo the change on screen. Fetch
+        // again in that case, and keep the local state if it keeps changing.
+        for _ in 0..<3 {
+            let startRevision = revision
+            do {
+                let snapshot = try await api.fetchState()
+                guard revision == startRevision else { continue }
+                applySnapshot(snapshot)
+                return
+            } catch {
+                syncError = Self.message(for: error)
+                return
+            }
+        }
+    }
+
+    /// Sends queued changes oldest first.
+    ///
+    /// Stops at the first temporary failure so later changes never overtake
+    /// earlier ones. Drops entries the server rejects for good, so one bad entry
+    /// (for example a deleted item) cannot block the queue forever.
+    @discardableResult
+    public func replayOutbox() async -> OutboxReplayReport {
+        var report = OutboxReplayReport()
+        guard !isReplaying else {
+            report.skipped = true
+            return report
+        }
+        isReplaying = true
+        defer {
+            isReplaying = false
+            sendingEntryID = nil
+        }
+
+        while let entry = outbox.first {
+            sendingEntryID = entry.id
+            do {
+                let result = try await send(entry.mutation)
+                removeOutboxEntry(entry.id)
+                report.sent += 1
+                if undoneEntryIDs.remove(entry.id) != nil {
+                    // Undo was tapped while this capture was in flight.
+                    if case .captured(let response) = result {
+                        for item in response.items {
+                            try? await api.deleteItem(id: item.id)
+                        }
+                    }
+                } else {
+                    applySent(entry.mutation, result)
+                    if case .captured(let response) = result {
+                        replayedCaptures[entry.id] = response.items.map(\.id)
+                    }
+                }
+            } catch let error where Self.isPermanent(error) {
+                undoneEntryIDs.remove(entry.id)
+                removeOutboxEntry(entry.id)
+                undoLocally(entry.mutation, previous: nil, error: error)
+                report.dropped.append(entry)
+            } catch {
+                undoneEntryIDs.remove(entry.id)
+                recordFailedAttempt(entry.id, error: error)
+                report.stoppedError = Self.message(for: error)
+                break
+            }
+        }
+
+        if !report.dropped.isEmpty {
+            let count = report.dropped.count
+            alertMessage = "The server rejected \(count) queued change\(count == 1 ? "" : "s"), so \(count == 1 ? "it was" : "they were") dropped."
+        }
+        if report.stoppedError == nil, report.sent > 0 {
+            syncError = nil
+        }
+        return report
+    }
+
+    // MARK: - Queued changes (complete, snooze, capture)
+
+    public func complete(itemID: String) async {
+        _ = await perform(.complete(itemID: itemID), mayOvertakeQueue: false)
+    }
+
+    public func snooze(itemID: String, _ request: SnoozeRequest) async {
+        _ = await perform(.snooze(itemID: itemID, request: request), mayOvertakeQueue: false)
+    }
+
+    /// Runs a notification button in the background.
+    public func handleReminderAction(_ action: ReminderAction, itemID: String, calendar: Calendar = .current) async {
+        let mutation = action.mutation(itemID: itemID, now: now(), calendar: calendar)
+        _ = await perform(mutation, mayOvertakeQueue: false)
+    }
+
+    /// Posts freehand text to `POST /api/capture`.
+    public func capture(text: String, timeZone: String, source: String = "ios") async -> CaptureOutcome {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return .failed(message: "Type something to capture.") }
+        let placeholderID = TaskItem.placeholderPrefix + UUID().uuidString
+        let mutation = PendingMutation.capture(
+            request: CaptureRequest(text: trimmed, timezone: timeZone, source: source),
+            placeholderID: placeholderID
+        )
+        // A capture only creates new items, so it cannot conflict with older
+        // queued changes and may be sent ahead of them.
+        switch await perform(mutation, mayOvertakeQueue: true) {
+        case .sent(.captured(let response)):
+            if response.items.contains(where: { state.list(id: $0.listID) == nil }) {
+                // The capture used a list this device has not seen yet.
+                Task { await self.refresh() }
+            }
+            return .created(items: response.items, warning: response.warning)
+        case .sent(.item):
+            return .created(items: [], warning: nil)
+        case .queued(let entry):
+            return .queued(entryID: entry.id, placeholderID: placeholderID)
+        case .failed(let message):
+            return .failed(message: message)
+        }
+    }
+
+    /// Undoes a capture: deletes the created items, or drops the queued text.
+    public func undoCapture(_ outcome: CaptureOutcome) async {
+        switch outcome {
+        case .created(let items, _):
+            for item in items {
+                await deleteItem(id: item.id)
+            }
+        case .queued(let entryID, let placeholderID):
+            if let createdIDs = replayedCaptures.removeValue(forKey: entryID) {
+                for id in createdIDs {
+                    await deleteItem(id: id)
+                }
+                return
+            }
+            if sendingEntryID == entryID {
+                undoneEntryIDs.insert(entryID)
+            }
+            removeOutboxEntry(entryID)
+            mutateState { $0.removeItem(id: placeholderID) }
+        case .failed:
+            break
+        }
+    }
+
+    // MARK: - Other edits (optimistic, rolled back on failure)
+
+    /// Checks or unchecks an item.
+    public func setCompleted(_ completed: Bool, itemID: String) async {
+        if completed {
+            await complete(itemID: itemID)
+        } else {
+            await updateItem(id: itemID, ItemUpdate(completedAt: .clear))
+        }
+    }
+
+    /// Moves an item to another section or list. `sectionID` nil means unsectioned.
+    public func move(itemID: String, toList listID: String, section sectionID: String?) async {
+        await updateItem(id: itemID, ItemUpdate(listID: listID, sectionID: NullableChange(sectionID)))
+    }
+
+    public func updateItem(id: String, _ update: ItemUpdate) async {
+        guard let previous = state.item(id: id) else { return }
+        guard !previous.isPlaceholder else {
+            alertMessage = "This item is still waiting to sync."
+            return
+        }
+        mutateState { $0.upsert(update.applied(to: previous, now: now())) }
+        do {
+            let saved = try await api.updateItem(id: id, update)
+            mutateState { $0.upsert(saved) }
+        } catch {
+            mutateState { $0.upsert(previous) }
+            alertMessage = Self.message(for: error)
+        }
+    }
+
+    @discardableResult
+    public func createItem(_ body: NewItem) async -> TaskItem? {
+        do {
+            let item = try await api.createItem(body)
+            mutateState { $0.upsert(item) }
+            return item
+        } catch {
+            alertMessage = Self.message(for: error)
+            return nil
+        }
+    }
+
+    public func deleteItem(id: String) async {
+        guard let previous = state.item(id: id) else { return }
+        mutateState { $0.removeItem(id: id) }
+        if previous.isPlaceholder {
+            // Deleting a queued capture's placeholder drops the queued text.
+            if let entry = outbox.first(where: {
+                if case .capture(_, let placeholderID) = $0.mutation { return placeholderID == id }
+                return false
+            }) {
+                await undoCapture(.queued(entryID: entry.id, placeholderID: id))
+            }
+            return
+        }
+        do {
+            try await api.deleteItem(id: id)
+        } catch APIError.server(status: 404, _, _) {
+            // Already gone on the server.
+        } catch {
+            mutateState { $0.upsert(previous) }
+            alertMessage = Self.message(for: error)
+        }
+    }
+
+    @discardableResult
+    public func createList(name: String) async -> TaskList? {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        let nextOrder = (state.lists.map(\.sortOrder).max() ?? 0) + 1
+        do {
+            let list = try await api.createList(NewList(name: trimmed, sortOrder: nextOrder))
+            mutateState { $0.lists.append(list) }
+            return list
+        } catch {
+            alertMessage = Self.message(for: error)
+            return nil
+        }
+    }
+
+    public func deleteList(id: String) async {
+        guard let list = state.list(id: id), !list.isInbox else { return }
+        let previous = state
+        mutateState { state in
+            state.lists.removeAll { $0.id == id }
+            state.sections.removeAll { $0.listID == id }
+            state.items.removeAll { $0.listID == id }
+        }
+        do {
+            try await api.deleteList(id: id)
+        } catch APIError.server(status: 404, _, _) {
+            // Already gone on the server.
+        } catch {
+            restoreList(id: id, from: previous)
+            alertMessage = Self.message(for: error)
+        }
+    }
+
+    @discardableResult
+    public func createSection(listID: String, name: String) async -> TaskSection? {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        let nextOrder = (state.sections(inList: listID).map(\.sortOrder).max() ?? -1) + 1
+        do {
+            let section = try await api.createSection(NewSection(listID: listID, name: trimmed, sortOrder: nextOrder))
+            mutateState { $0.sections.append(section) }
+            return section
+        } catch {
+            alertMessage = Self.message(for: error)
+            return nil
+        }
+    }
+
+    public func renameSection(id: String, to name: String) async {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, let index = state.sections.firstIndex(where: { $0.id == id }) else { return }
+        let previous = state.sections[index]
+        mutateState { $0.sections[index].name = trimmed }
+        do {
+            let saved = try await api.updateSection(id: id, SectionUpdate(name: trimmed))
+            replaceSection(saved)
+        } catch {
+            replaceSection(previous)
+            alertMessage = Self.message(for: error)
+        }
+    }
+
+    /// Deletes a section. Its items stay in the list, unsectioned (server rule).
+    public func deleteSection(id: String) async {
+        guard let section = state.section(id: id) else { return }
+        let movedIDs = state.items.filter { $0.sectionID == id }.map(\.id)
+        mutateState { state in
+            state.sections.removeAll { $0.id == id }
+            for index in state.items.indices where state.items[index].sectionID == id {
+                state.items[index].sectionID = nil
+            }
+        }
+        do {
+            try await api.deleteSection(id: id)
+        } catch APIError.server(status: 404, _, _) {
+            // Already gone on the server.
+        } catch {
+            mutateState { state in
+                state.sections.append(section)
+                for index in state.items.indices where movedIDs.contains(state.items[index].id) {
+                    state.items[index].sectionID = id
+                }
+            }
+            alertMessage = Self.message(for: error)
+        }
+    }
+
+    // MARK: - Internals
+
+    private enum SendResult {
+        case item(TaskItem)
+        case captured(CaptureResponse)
+    }
+
+    private enum PerformOutcome {
+        case sent(SendResult)
+        case queued(OutboxEntry)
+        case failed(String)
+    }
+
+    private func perform(_ mutation: PendingMutation, mayOvertakeQueue: Bool) async -> PerformOutcome {
+        let previous = mutation.itemID.flatMap { state.item(id: $0) }
+        if previous?.isPlaceholder == true {
+            // The server does not know this item yet; its capture is still queued.
+            let message = "This item is still waiting to sync."
+            alertMessage = message
+            return .failed(message)
+        }
+        mutateState { $0.applyOptimistically(mutation, now: now()) }
+
+        if !mayOvertakeQueue, !outbox.isEmpty {
+            // Older changes are still queued. Queue this one behind them so the
+            // server sees them in the order the user made them.
+            let entry = enqueue(mutation, error: nil)
+            await replayOutbox()
+            return .queued(entry)
+        }
+
+        do {
+            let result = try await send(mutation)
+            applySent(mutation, result)
+            return .sent(result)
+        } catch let error where Self.isPermanent(error) {
+            undoLocally(mutation, previous: previous, error: error)
+            let message = Self.message(for: error)
+            alertMessage = message
+            return .failed(message)
+        } catch {
+            return .queued(enqueue(mutation, error: error))
+        }
+    }
+
+    private func send(_ mutation: PendingMutation) async throws -> SendResult {
+        switch mutation {
+        case .complete(let itemID):
+            .item(try await api.completeItem(id: itemID))
+        case .snooze(let itemID, let request):
+            .item(try await api.snoozeItem(id: itemID, request))
+        case .capture(let request, _):
+            .captured(try await api.capture(request))
+        }
+    }
+
+    private func applySent(_ mutation: PendingMutation, _ result: SendResult) {
+        mutateState { state in
+            switch result {
+            case .item(let item):
+                state.upsert(item)
+            case .captured(let response):
+                if case .capture(_, let placeholderID) = mutation {
+                    state.removeItem(id: placeholderID)
+                }
+                for item in response.items {
+                    state.upsert(item)
+                }
+            }
+        }
+    }
+
+    /// Reverses the optimistic part of a change the server rejected.
+    private func undoLocally(_ mutation: PendingMutation, previous: TaskItem?, error: Error) {
+        mutateState { state in
+            switch mutation {
+            case .complete(let itemID), .snooze(let itemID, _):
+                if case APIError.server(status: 404, _, _) = error {
+                    state.removeItem(id: itemID)
+                } else if let previous {
+                    state.upsert(previous)
+                }
+                // Without `previous` (a replayed entry), the next refresh fixes the item.
+            case .capture(_, let placeholderID):
+                state.removeItem(id: placeholderID)
+            }
+        }
+    }
+
+    private func applySnapshot(_ snapshot: AppState) {
+        var next = snapshot
+        let time = now()
+        for entry in outbox {
+            next.applyOptimistically(entry.mutation, now: time)
+        }
+        state = next
+        revision &+= 1
+        lastSyncAt = time
+        syncError = nil
+        saveState()
+    }
+
+    private func mutateState(_ change: (inout AppState) -> Void) {
+        change(&state)
+        revision &+= 1
+        saveState()
+    }
+
+    private func replaceSection(_ section: TaskSection) {
+        mutateState { state in
+            if let index = state.sections.firstIndex(where: { $0.id == section.id }) {
+                state.sections[index] = section
+            } else {
+                state.sections.append(section)
+            }
+        }
+    }
+
+    private func restoreList(id: String, from previous: AppState) {
+        mutateState { state in
+            if let list = previous.list(id: id), state.list(id: id) == nil {
+                state.lists.append(list)
+            }
+            for section in previous.sections where section.listID == id && state.section(id: section.id) == nil {
+                state.sections.append(section)
+            }
+            for item in previous.items where item.listID == id && state.item(id: item.id) == nil {
+                state.items.append(item)
+            }
+        }
+    }
+
+    private func enqueue(_ mutation: PendingMutation, error: Error?) -> OutboxEntry {
+        let entry = OutboxEntry(
+            mutation: mutation,
+            createdAt: now(),
+            attempts: error == nil ? 0 : 1,
+            lastError: error.map(Self.message(for:))
+        )
+        outbox.append(entry)
+        saveOutbox()
+        return entry
+    }
+
+    private func removeOutboxEntry(_ id: UUID) {
+        guard let index = outbox.firstIndex(where: { $0.id == id }) else { return }
+        outbox.remove(at: index)
+        saveOutbox()
+    }
+
+    private func recordFailedAttempt(_ id: UUID, error: Error) {
+        let message = Self.message(for: error)
+        syncError = message
+        guard let index = outbox.firstIndex(where: { $0.id == id }) else { return }
+        outbox[index].attempts += 1
+        outbox[index].lastError = message
+        saveOutbox()
+    }
+
+    private func saveState() {
+        do {
+            try cache?.saveState(state)
+        } catch {
+            syncError = "Could not save the local cache: \(error.localizedDescription)"
+        }
+    }
+
+    private func saveOutbox() {
+        do {
+            try cache?.saveOutbox(outbox)
+        } catch {
+            syncError = "Could not save queued changes: \(error.localizedDescription)"
+        }
+    }
+
+    private static func isPermanent(_ error: Error) -> Bool {
+        (error as? APIError)?.isPermanent ?? false
+    }
+
+    static func message(for error: Error) -> String {
+        (error as? APIError)?.userMessage ?? error.localizedDescription
+    }
+}

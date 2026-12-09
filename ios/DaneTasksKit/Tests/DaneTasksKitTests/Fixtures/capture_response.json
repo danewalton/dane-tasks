@@ -1,0 +1,36 @@
+{
+  "items": [
+    {
+      "id": "01JF0C1D2E3F4G5H6J7K8M9N0P",
+      "list_id": "01JEZ8K3M4N5P6Q7R8S9T0V1W3",
+      "section_id": "01JEZ9A1B2C3D4E5F6G7H8J9K0",
+      "title": "Eggs",
+      "notes": "",
+      "raw_input": "groceries: milk, eggs; also remind me thu 2pm to call dentist",
+      "due_at": null,
+      "remind_at": null,
+      "priority": 0,
+      "sort_order": 1,
+      "completed_at": null,
+      "notified_at": null,
+      "created_at": "2026-12-09T20:01:00Z",
+      "updated_at": "2026-12-09T20:01:00Z"
+    },
+    {
+      "id": "01JF0C1D2E3F4G5H6J7K8M9N0Q",
+      "list_id": "01JEZ8K3M4N5P6Q7R8S9T0V1W2",
+      "section_id": null,
+      "title": "Call dentist",
+      "notes": "",
+      "raw_input": "groceries: milk, eggs; also remind me thu 2pm to call dentist",
+      "due_at": null,
+      "remind_at": "2026-12-10T22:00:00Z",
+      "priority": 0,
+      "sort_order": 1,
+      "completed_at": null,
+      "notified_at": null,
+      "created_at": "2026-12-09T20:01:00Z",
+      "updated_at": "2026-12-09T20:01:00Z"
+    }
+  ]
+}
