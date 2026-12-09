@@ -1,0 +1,38 @@
+//! HTTP routes, grouped by how they are authenticated.
+//!
+//! To add an endpoint, add a module with a `routes()` function and merge it into the right
+//! group below.
+
+use axum::Router;
+
+use crate::AppState;
+
+mod devices;
+mod health;
+mod items;
+mod lists;
+mod sections;
+mod state;
+
+/// Routes that need no authentication.
+pub(crate) fn public() -> Router<AppState> {
+    health::routes()
+}
+
+/// Webhook routes under `/api/webhooks/*`.
+///
+/// They skip the bearer token check because each one checks its own secret header instead.
+/// Add the Telegram and email webhook routes here.
+pub(crate) fn webhooks() -> Router<AppState> {
+    Router::new()
+}
+
+/// Routes that need `Authorization: Bearer <API_TOKEN>`.
+pub(crate) fn protected() -> Router<AppState> {
+    Router::new()
+        .merge(state::routes())
+        .merge(lists::routes())
+        .merge(sections::routes())
+        .merge(items::routes())
+        .merge(devices::routes())
+}

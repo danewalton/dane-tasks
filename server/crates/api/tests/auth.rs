@@ -1,0 +1,98 @@
+mod common;
+
+use axum::http::{Method, StatusCode, header};
+use serde_json::json;
+
+use common::{API_TOKEN, TestApp, request};
+use dane_tasks_shared::ErrorCode;
+
+#[tokio::test]
+async fn healthz_needs_no_token() {
+    let app = TestApp::new().await;
+
+    let response = app
+        .send(request(Method::GET, "/healthz", None, None))
+        .await
+        .expect_status(StatusCode::OK);
+
+    assert_eq!(response.body, json!({ "status": "ok" }));
+}
+
+#[tokio::test]
+async fn api_rejects_missing_or_wrong_tokens() {
+    let app = TestApp::new().await;
+    let wrong_token = format!("{API_TOKEN}x");
+    let cases = [
+        ("no header", None),
+        ("wrong token", Some(format!("Bearer {wrong_token}"))),
+        ("token prefix", Some(format!("Bearer {}", &API_TOKEN[..4]))),
+        ("wrong scheme", Some(format!("Basic {API_TOKEN}"))),
+        ("no scheme", Some(API_TOKEN.to_owned())),
+    ];
+
+    for (name, authorization) in cases {
+        let mut request = request(Method::GET, "/api/state", None, None);
+        if let Some(value) = authorization {
+            request.headers_mut().insert(
+                header::AUTHORIZATION,
+                value.parse().expect("valid header value"),
+            );
+        }
+
+        let response = app.send(request).await;
+
+        assert_eq!(response.status, StatusCode::UNAUTHORIZED, "case {name}");
+        assert_eq!(
+            response.json::<dane_tasks_shared::ErrorBody>().error.code,
+            ErrorCode::Unauthorized,
+            "case {name}"
+        );
+        assert_eq!(
+            response.headers.get(header::WWW_AUTHENTICATE),
+            Some(&"Bearer".parse().expect("valid header value")),
+            "case {name}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn rejected_writes_change_nothing() {
+    let app = TestApp::new().await;
+
+    app.send(request(
+        Method::POST,
+        "/api/lists",
+        Some("wrong"),
+        Some(json!({ "name": "Groceries" })),
+    ))
+    .await
+    .expect_error(StatusCode::UNAUTHORIZED, ErrorCode::Unauthorized);
+
+    assert_eq!(app.state().await.lists.len(), 1, "only the Inbox exists");
+}
+
+#[tokio::test]
+async fn correct_token_is_accepted_with_any_scheme_case() {
+    let app = TestApp::new().await;
+    let mut request = request(Method::GET, "/api/state", None, None);
+    request.headers_mut().insert(
+        header::AUTHORIZATION,
+        format!("bearer {API_TOKEN}")
+            .parse()
+            .expect("valid header value"),
+    );
+
+    app.send(request).await.expect_status(StatusCode::OK);
+}
+
+#[tokio::test]
+async fn unknown_routes_and_methods_return_json_errors() {
+    let app = TestApp::new().await;
+
+    app.get("/api/nothing-here")
+        .await
+        .expect_error(StatusCode::NOT_FOUND, ErrorCode::NotFound);
+    app.call(Method::PUT, "/api/state", None)
+        .await
+        .expect_error(StatusCode::METHOD_NOT_ALLOWED, ErrorCode::InvalidRequest);
+}
