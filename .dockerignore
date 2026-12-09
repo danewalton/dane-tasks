@@ -1,0 +1,10 @@
+# The image only needs the Rust workspace. Send nothing else to the Docker build, so
+# local secrets (.env, *.p8), data, and build output never enter the build context.
+*
+!server/
+server/target/
+**/*.db
+**/*.db-wal
+**/*.db-shm
+**/.env
+**/*.p8
