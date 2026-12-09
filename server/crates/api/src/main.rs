@@ -26,10 +26,7 @@ async fn main() -> anyhow::Result<()> {
         .with_context(|| format!("cannot listen on {}", config.bind_addr))?;
     tracing::info!(addr = %listener.local_addr()?, "listening");
 
-    let state = AppState {
-        push,
-        ..AppState::new(pool, config)
-    };
+    let state = AppState::new(pool, config).with_push(push);
 
     // Start background tasks here. Give each one `state.clone()` and `shutdown.child_token()`,
     // and wait for them to finish before closing the database below.

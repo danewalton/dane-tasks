@@ -7,6 +7,7 @@ use axum::Router;
 
 use crate::AppState;
 
+mod capture;
 mod devices;
 mod health;
 mod items;
@@ -23,9 +24,8 @@ pub(crate) fn public() -> Router<AppState> {
 /// Webhook routes under `/api/webhooks/*`.
 ///
 /// They skip the bearer token check because each one checks its own secret header instead.
-/// Add the Telegram and email webhook routes here.
 pub(crate) fn webhooks() -> Router<AppState> {
-    Router::new()
+    crate::webhooks::routes()
 }
 
 /// Routes that need `Authorization: Bearer <API_TOKEN>`.
@@ -36,4 +36,5 @@ pub(crate) fn protected() -> Router<AppState> {
         .merge(sections::routes())
         .merge(items::routes())
         .merge(devices::routes())
+        .merge(capture::routes())
 }

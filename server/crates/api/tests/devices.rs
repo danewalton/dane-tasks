@@ -149,9 +149,8 @@ async fn test_push_counts_results_and_removes_stale_tokens() {
             },
         ),
     ]));
-    let app = TestApp::with_state(test_config(&[]), |pool, config| AppState {
-        push: Some(Arc::new(sender)),
-        ..AppState::new(pool, config)
+    let app = TestApp::with_state(test_config(&[]), |pool, config| {
+        AppState::new(pool, config).with_push(Some(Arc::new(sender)))
     })
     .await;
     for token in ["aa", "bb", "cc"] {

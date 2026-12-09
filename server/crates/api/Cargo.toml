@@ -39,6 +39,7 @@ dane-tasks-shared = { workspace = true, features = ["sqlx"] }
 [dev-dependencies]
 tempfile.workspace = true
 tower = { workspace = true, features = ["util"] }
+wiremock.workspace = true
 
 
 [lints]

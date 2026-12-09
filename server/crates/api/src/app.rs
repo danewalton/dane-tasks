@@ -13,8 +13,10 @@ use tracing::Level;
 use dane_tasks_shared::ErrorCode;
 
 use crate::apns::PushSender;
+use crate::capture::{CaptureParser, OpenAiParser};
 use crate::config::Config;
 use crate::error::ApiError;
+use crate::webhooks::TelegramBot;
 use crate::{auth, routes};
 
 /// Headers that hold secrets. Request logging shows them as `Sensitive`.
@@ -32,18 +34,46 @@ pub struct AppState {
 
     /// Sends push notifications. `None` when APNs is not configured.
     pub push: Option<Arc<dyn PushSender>>,
+
+    /// Turns captured text into items. Tests replace it with [`AppState::with_capture_parser`].
+    pub capture: Arc<dyn CaptureParser>,
+
+    /// Sends Telegram replies. `None` when Telegram is not configured.
+    pub(crate) telegram: Option<Arc<TelegramBot>>,
 }
 
 impl AppState {
     /// Wraps an open pool (see [`crate::db::connect`]) and the loaded settings.
     ///
-    /// Push is off. Set [`AppState::push`] to turn it on.
+    /// Push is off. Use [`AppState::with_push`] to turn it on.
     pub fn new(db: SqlitePool, config: Config) -> Self {
+        // One HTTP client shares its connection pool between the LLM and Telegram calls.
+        let http = reqwest::Client::new();
         Self {
+            capture: Arc::new(OpenAiParser::new(http.clone(), &config.llm)),
+            telegram: config
+                .telegram
+                .as_ref()
+                .map(|telegram| Arc::new(TelegramBot::new(http, telegram))),
             db,
             config: Arc::new(config),
             push: None,
         }
+    }
+
+    /// Uses `parser` for capture instead of the LLM, for example a fixed parser in tests.
+    #[must_use]
+    pub fn with_capture_parser(self, parser: Arc<dyn CaptureParser>) -> Self {
+        Self {
+            capture: parser,
+            ..self
+        }
+    }
+
+    /// Uses `push` to send notifications. `None` keeps push off.
+    #[must_use]
+    pub fn with_push(self, push: Option<Arc<dyn PushSender>>) -> Self {
+        Self { push, ..self }
     }
 }
 
