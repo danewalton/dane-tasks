@@ -2,7 +2,7 @@ use anyhow::Context as _;
 use tokio::net::TcpListener;
 use tracing_subscriber::EnvFilter;
 
-use dane_tasks_api::{AppState, Config, db, router, shutdown};
+use dane_tasks_api::{AppState, Config, apns, db, router, scheduler, shutdown};
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
@@ -16,6 +16,9 @@ async fn main() -> anyhow::Result<()> {
     let pool = db::connect(&config.database_url)
         .await
         .context("cannot prepare the database")?;
+    let push = apns::sender_from_config(config.apns.as_ref())
+        .await
+        .context("cannot set up APNs push notifications")?;
     let shutdown = shutdown::cancel_on_signal().context("cannot listen for shutdown signals")?;
 
     let listener = TcpListener::bind(config.bind_addr)
@@ -23,16 +26,28 @@ async fn main() -> anyhow::Result<()> {
         .with_context(|| format!("cannot listen on {}", config.bind_addr))?;
     tracing::info!(addr = %listener.local_addr()?, "listening");
 
-    let state = AppState::new(pool, config);
+    let state = AppState {
+        push,
+        ..AppState::new(pool, config)
+    };
 
     // Start background tasks here. Give each one `state.clone()` and `shutdown.child_token()`,
     // and wait for them to finish before closing the database below.
+    let scheduler = scheduler::spawn(&state, shutdown.child_token());
 
-    axum::serve(listener, router(state.clone()))
-        .with_graceful_shutdown(shutdown.cancelled_owned())
+    let served = axum::serve(listener, router(state.clone()))
+        .with_graceful_shutdown(shutdown.clone().cancelled_owned())
         .await
-        .context("HTTP server failed")?;
+        .context("HTTP server failed");
+
+    // Also stops background tasks when the server failed instead of getting a signal.
+    shutdown.cancel();
+    if let Some(scheduler) = scheduler
+        && let Err(error) = scheduler.await
+    {
+        tracing::error!(%error, "reminder scheduler task failed");
+    }
 
     state.db.close().await;
-    Ok(())
+    served
 }

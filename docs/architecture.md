@@ -198,6 +198,12 @@ Sent over HTTP/2 to `https://api.sandbox.push.apple.com/3/device/<token>` or `ht
   }
   ```
 
+- `title` is the item title, and `subtitle` is its list name. `body` is a preview of the notes, cut to 300 characters, and is left out when the notes are empty.
+- `interruption-level` is `time-sensitive` when `priority >= 2` or `remind_at` is set. Otherwise it is left out, so the alert uses the default level.
+- The `POST /api/devices/test-push` alert has no `item_id` and no `category`, so it shows no action buttons.
+
+The scheduler checks every 30 seconds for open items with `remind_at <= now` and `notified_at = NULL`. It sets `notified_at` only after at least one device accepts the push, so a failed push is retried on the next check. Apple responses `410`, or `400` with reason `BadDeviceToken`, `DeviceTokenNotForTopic`, or `Unregistered`, delete that device token.
+
 iOS registers category `REMINDER_ACTIONS` with actions:
 - `COMPLETE` — calls `POST /api/items/:id/complete`
 - `SNOOZE_1H` — calls `POST /api/items/:id/snooze` with `{ "minutes": 60 }`

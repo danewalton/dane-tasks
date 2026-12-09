@@ -12,6 +12,7 @@ use ulid::Ulid;
 pub(crate) mod devices;
 pub(crate) mod items;
 pub(crate) mod lists;
+pub(crate) mod reminders;
 pub(crate) mod sections;
 
 /// A store call that could not complete.

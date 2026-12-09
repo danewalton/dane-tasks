@@ -1,10 +1,31 @@
 mod common;
 
+use std::collections::HashMap;
+use std::future;
+use std::sync::Arc;
+
 use axum::http::StatusCode;
 use serde_json::json;
 
-use common::TestApp;
-use dane_tasks_shared::{Environment, ErrorCode, Timestamp};
+use common::{TestApp, test_config};
+use dane_tasks_api::AppState;
+use dane_tasks_api::apns::{BoxFuture, Delivery, Device, Notification, PushSender};
+use dane_tasks_shared::{Environment, ErrorCode, TestPushResponse, Timestamp};
+
+/// Answers each push from a fixed table. Tokens not in the table are sent.
+#[derive(Debug)]
+struct TablePush(HashMap<&'static str, Delivery>);
+
+impl PushSender for TablePush {
+    fn send<'a>(&'a self, device: &'a Device, _: &'a Notification) -> BoxFuture<'a, Delivery> {
+        let delivery = self
+            .0
+            .get(device.token.as_str())
+            .cloned()
+            .unwrap_or(Delivery::Sent);
+        Box::pin(future::ready(delivery))
+    }
+}
 
 async fn devices(app: &TestApp) -> Vec<(String, Environment, Timestamp)> {
     sqlx::query_as("SELECT token, environment, updated_at FROM device_tokens ORDER BY token")
@@ -101,4 +122,65 @@ async fn delete_device_removes_the_token() {
     app.delete("/api/devices/not-hex")
         .await
         .expect_error(StatusCode::BAD_REQUEST, ErrorCode::InvalidRequest);
+}
+
+#[tokio::test]
+async fn test_push_needs_apns() {
+    let app = TestApp::new().await;
+
+    app.post("/api/devices/test-push", json!({}))
+        .await
+        .expect_error(StatusCode::SERVICE_UNAVAILABLE, ErrorCode::ApnsDisabled);
+}
+
+#[tokio::test]
+async fn test_push_counts_results_and_removes_stale_tokens() {
+    let sender = TablePush(HashMap::from([
+        (
+            "bb",
+            Delivery::Transient {
+                reason: "ServiceUnavailable".into(),
+            },
+        ),
+        (
+            "cc",
+            Delivery::Stale {
+                reason: "Unregistered".into(),
+            },
+        ),
+    ]));
+    let app = TestApp::with_state(test_config(&[]), |pool, config| AppState {
+        push: Some(Arc::new(sender)),
+        ..AppState::new(pool, config)
+    })
+    .await;
+    for token in ["aa", "bb", "cc"] {
+        app.post(
+            "/api/devices",
+            json!({ "token": token, "environment": "sandbox" }),
+        )
+        .await
+        .expect_status(StatusCode::NO_CONTENT);
+    }
+
+    let response: TestPushResponse = app
+        .post("/api/devices/test-push", json!({}))
+        .await
+        .expect_status(StatusCode::OK)
+        .json();
+
+    assert_eq!(
+        response,
+        TestPushResponse {
+            sent: 1,
+            failed: 1,
+            removed: 1
+        }
+    );
+    let remaining: Vec<String> = devices(&app)
+        .await
+        .into_iter()
+        .map(|(token, _, _)| token)
+        .collect();
+    assert_eq!(remaining, ["aa", "bb"]);
 }
