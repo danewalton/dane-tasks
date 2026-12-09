@@ -64,6 +64,8 @@ CREATE INDEX idx_items_due_notify ON items(remind_at)
 
 Default seeded list on first boot: `Inbox` (`sort_order = 0`).
 
+The server sets `journal_mode = WAL`, `foreign_keys = ON`, `synchronous = NORMAL`, and `busy_timeout = 5000` on every connection, so the migration files leave out the `PRAGMA` lines. Every timestamp column holds UTC text in exactly the form `YYYY-MM-DDTHH:MM:SSZ`, so comparing two timestamps as text in SQL (for example `remind_at <= ?`) gives time order.
+
 ## 3. HTTP API Contract
 
 All `/api/*` routes require `Authorization: Bearer <API_TOKEN>` (except webhook routes, which verify their own webhook secret). `/healthz` is unauthenticated.
@@ -73,6 +75,9 @@ All `/api/*` routes require `Authorization: Bearer <API_TOKEN>` (except webhook 
 - List, section, and item objects use the same `snake_case` field names as their table columns in section 2. Nullable columns are sent as `null`, not left out.
 - Timestamps in responses are UTC strings in the form `YYYY-MM-DDTHH:MM:SSZ`. Requests may send any RFC 3339 timestamp (for example `2026-12-10T09:00:00-08:00`); the server converts it to UTC before storing it.
 - Create, update, `/complete`, and `/snooze` endpoints return the full object that was created or changed.
+- In a `PATCH` body, a field that is left out keeps its value. For nullable fields, `null` clears the value.
+- Names and titles are trimmed and must not be empty. `priority` must be `0` to `3`.
+- In a query string, `+` means a space. Send timestamps in the `Z` form, or encode `+` as `%2B`.
 
 ### Error Response Format
 
@@ -84,6 +89,15 @@ All `/api/*` routes require `Authorization: Bearer <API_TOKEN>` (except webhook 
   }
 }
 ```
+
+| Code | Status | When |
+| :--- | :--- | :--- |
+| `invalid_request` | `400` (`405` for an unsupported method) | Bad JSON, a missing or invalid field, or a broken rule such as deleting the `Inbox` |
+| `unauthorized` | `401` | Missing or wrong bearer token |
+| `not_found` | `404` | Unknown route, or an unknown id in the path or body |
+| `conflict` | `409` | Duplicate list name, or duplicate section name in one list |
+| `internal` | `500` | Server error. Details are logged, not returned |
+| `apns_disabled` | `503` | `POST /api/devices/test-push` when APNs is not configured |
 
 ### Health
 
@@ -128,25 +142,29 @@ All `/api/*` routes require `Authorization: Bearer <API_TOKEN>` (except webhook 
 ### Lists & Sections
 
 - `POST /api/lists` — `{ name, color?, icon?, sort_order? }` → `201`
-- `PATCH /api/lists/:id` — partial update → `200`
+- `PATCH /api/lists/:id` — partial update of `name`, `color`, `icon`, `sort_order` → `200`. Renaming `Inbox` returns `400`, because capture finds it by name.
 - `DELETE /api/lists/:id` — deletes list (cannot delete `Inbox`, returns `400`) → `204`
 - `POST /api/sections` — `{ list_id, name, sort_order? }` → `201`
-- `PATCH /api/sections/:id` — partial update → `200`
+- `PATCH /api/sections/:id` — partial update of `name`, `sort_order` → `200`
 - `DELETE /api/sections/:id` — deletes section (items stay in list with `section_id = NULL`) → `204`
+- List names are unique, and section names are unique within a list. A duplicate returns `409`.
 
 ### Items
 
 - `POST /api/items` — direct create `{ list_id, section_id?, title, notes?, due_at?, remind_at?, priority? }` → `201`
 - `PATCH /api/items/:id` — partial update for title, notes, `list_id`, `section_id`, `due_at`, `remind_at`, `priority`, `sort_order`, `completed_at`.
   - **Rule:** If `remind_at` is updated to a new timestamp, the server clears `notified_at = NULL` so the snoozed/rescheduled reminder fires again.
+  - `completed_at: null` reopens a completed item.
+  - If `list_id` changes and `section_id` is left out, `section_id` becomes `null`, because the old section belongs to the old list.
+- On create and update, `section_id` must belong to the item's list, or the server returns `400`.
 - `POST /api/items/:id/complete` — sets `completed_at = now` → `200`
-- `POST /api/items/:id/snooze` — `{ "minutes": 60 }` or `{ "until": "<ISO-8601>" }` → updates `remind_at` and clears `notified_at` → `200`
+- `POST /api/items/:id/snooze` — `{ "minutes": 60 }` or `{ "until": "<ISO-8601>" }` → updates `remind_at` and clears `notified_at` → `200`. Send exactly one of the two; `minutes` must be greater than `0`. Otherwise `400`.
 - `DELETE /api/items/:id` → `204`
 
 ### Device Tokens (APNs)
 
-- `POST /api/devices` — `{ "token": "<hex>", "environment": "sandbox" | "production" }` → `204`
-- `DELETE /api/devices/:token` → `204`
+- `POST /api/devices` — `{ "token": "<hex>", "environment": "sandbox" | "production" }` → `204`. Registering a saved token again updates its environment. The server stores tokens in lowercase and returns `400` for a token that is not hex.
+- `DELETE /api/devices/:token` → `204`, also when the token is not saved, so clients can retry.
 - `POST /api/devices/test-push` — sends a test alert to every registered device → `200 { "sent": 1, "failed": 0, "removed": 0 }` (`removed` counts stale tokens that Apple rejected and the server deleted). Returns `503` with error code `apns_disabled` when APNs is not configured.
 
 ### Optional Webhook Channels
@@ -205,3 +223,5 @@ iOS registers category `REMINDER_ACTIONS` with actions:
 | `TELEGRAM_ALLOWED_CHAT_ID` | No | Restricts bot to your chat ID |
 | `EMAIL_WEBHOOK_SECRET` | No | Verifies email-to-task webhook |
 | `EMAIL_ALLOWED_SENDERS` | No | Comma-separated allowed sender emails |
+
+Values are trimmed, and an empty value counts as unset. APNs is enabled when `APNS_KEY_PATH` is set; the other three `APNS_*` variables are then required. Telegram and email are each enabled only when all of their variables are set. If only some of them are set, the server stops at startup with an error that names the missing ones.
