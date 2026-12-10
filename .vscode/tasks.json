@@ -1,0 +1,13 @@
+{
+	"version": "2.0.0",
+	"tasks": [
+		{
+			"label": "Upload DaneTasks to TestFlight",
+			"type": "shell",
+			"command": "ios/scripts/testflight-remote.sh",
+			"isBackground": false,
+			"problemMatcher": [],
+			"group": "build"
+		}
+	]
+}

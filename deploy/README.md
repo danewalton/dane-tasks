@@ -170,6 +170,34 @@ To restore: stop the app (`sudo docker compose stop app`), copy a backup over `d
 
 ## 8. Upgrade
 
+### Automatic updates from GHCR
+
+The [publish workflow](../.github/workflows/publish-server.yml) runs the Rust and browser checks, then publishes `linux/amd64` and `linux/arm64` images on pushes to `main`. It gives each build a `sha-<commit>` tag and moves `stable` to the tested build if it is still the tip of `main`. The NAS pulls `stable` over HTTPS; GitHub does not need to reach your NAS.
+
+1. **Publish the first image.** Merge the workflow to `main`, or run **Publish server image** on `main` from the Actions tab. Confirm that `ghcr.io/danewalton/dane-tasks:stable` exists. Keep the package private unless you intend to distribute the image publicly. If an existing package rejects the workflow's built-in token, grant the repository write access in the package's **Manage Actions access** settings.
+2. **Set up the NAS once.** Update the NAS checkout to include `deploy/scripts/auto-update.sh`, and keep the current Compose project running and healthy. Set `APP_IMAGE=ghcr.io/danewalton/dane-tasks:stable` in its existing `.env` so manual Compose commands use the same release channel. Don't change the data directory, app secrets, or tunnel configuration. For a private package, run `docker login ghcr.io` as the account that will run the scheduled task, using a GitHub PAT (classic) with only `read:packages` and access to the package. Protect that account's Docker credential store; don't put the credential in `.env`, the task, or Git. Public packages don't need a registry login.
+3. **Run it once manually on the NAS**, as the same account that will run it on a schedule:
+
+   ```sh
+   /bin/sh /volume1/docker/dane-tasks/repo/deploy/scripts/auto-update.sh https://tasks.yourdomain.com
+   ```
+
+4. **Schedule that same command** in DSM under **Control Panel → Task Scheduler → Create → Scheduled Task → User-defined script**. Run it every five minutes (or the shortest interval you prefer) as a user that can run Docker and write the backup directory. If you choose `root`, the registry login must also be set up for `root`. Enable DSM's run results or failure notifications so you can see if an update fails while you're away.
+
+The updater compares the pulled image with the running one and skips replacements when they match. On a change, it first makes and checks a SQLite backup (including changes in the WAL), tags the old image `dane-tasks:previous`, then replaces only `app`. It checks both the container and the tunnel's public `/healthz`. `cloudflared` is not restarted, but requests may briefly fail while the app restarts.
+
+Backups go to `/volume1/backups/dane-tasks` by default, alongside the daily backups in step 7. Point Hyper Backup at that directory and keep it private. Set `NAS_BACKUP_DIR` to use a different absolute directory, or set `APP_IMAGE` in the task's environment to deploy from a different registry or channel (the script defaults to this repo's `stable`). Keep one scheduled task per project using the same backup directory. If an interrupted run leaves `.auto-update.lock` behind, remove that empty directory **only after checking that no update is still running**.
+
+**If an update fails:** Pause the DSM task and check its output and `docker compose logs app`. The updater never restores the database or rolls back automatically. If you've verified the previous app can read the updated schema, use the retained image from the Compose directory:
+
+```sh
+APP_IMAGE=dane-tasks:previous docker compose up -d --no-deps --no-build --pull never app
+```
+
+Keep the task paused until a fixed release is available. If a database restore is necessary, save the live database first and follow step 7: restoring a pre-update copy can discard changes made after that backup.
+
+### Manual upgrade
+
 ```sh
 cd /volume1/docker/dane-tasks/repo
 # Run the backup script from step 7 first.
