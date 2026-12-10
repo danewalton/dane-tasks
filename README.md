@@ -113,6 +113,25 @@ Ordering saves one change at a time. If a save fails, the page reports it and re
 
 Browser ordering tests run with `node --test server/crates/api/tests/app-ui.test.cjs` from the repository root; no Node packages are required.
 
+## Capture with an Apple Shortcut
+
+Use this from Siri, a Home Screen button, or an iPhone's Action Button:
+
+1. In **Shortcuts**, create a shortcut named **Capture task**.
+2. Add **Ask for Input**, choose **Text**, and set the prompt to “What do you need to do?”
+3. Add **Get Contents of URL** with `https://<your-server>/api/capture`. Use your HTTPS server address, not `/quick-add`.
+4. Expand the action's options. Set **Method** to **POST**, and add these **Headers**:
+   - `Authorization`: `Bearer <your-API_TOKEN>`
+   - `Content-Type`: `application/json`
+5. Set **Request Body** to **JSON** and add three **Text** fields:
+   - `text`: select the **Provided Input** variable from **Ask for Input** (not the words “Provided Input”).
+   - `timezone`: your IANA timezone, such as `America/Los_Angeles`.
+   - `source`: `shortcut`.
+6. Add **Show Result** with the response from **Get Contents of URL**. Run it once and confirm the task appears in the app. A successful response contains `items`; a `warning` means the text was saved but could not be fully parsed. An `error` or connection failure needs attention, so don't assume it saved.
+7. Say “Siri, Capture task” to run it. You can also use the shortcut's menu to **Add to Home Screen**, or choose it under **Settings → Action Button → Shortcut** on a supported iPhone.
+
+**Keep it private:** `API_TOKEN` is the same full-access token used by the app. It can read, change, and delete all your tasks, not just capture text. Anyone who receives this shortcut with the token can do the same. Do not share or publish the token or a shortcut containing it. If it leaks, replace the server's `API_TOKEN` and update your clients.
+
 ## Where to start
 
 1. Read [docs/architecture.md](./docs/architecture.md) for the shared schema and API contract.
