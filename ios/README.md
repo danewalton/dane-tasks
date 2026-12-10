@@ -68,6 +68,20 @@ Run `xcodegen generate` again after adding or removing files.
 
 `aps-environment` is `development` in the file. When you archive for TestFlight or the App Store, Xcode switches it to `production`. Debug builds register their token with `"environment": "sandbox"`. Release builds, including TestFlight, use `"production"`.
 
+## Upload to TestFlight
+
+One command tests, archives, and uploads a Release build. Commit your changes first; the script builds what is committed.
+
+```sh
+# On the Mac
+ios/scripts/testflight.sh
+
+# From Linux: sends the committed HEAD to the Mac (SSH host "mac") and runs it there
+ios/scripts/testflight-remote.sh
+```
+
+You need Xcode signed in to your Apple account (Xcode → Settings → Accounts) and `Signing.local.xcconfig` set up as above. Over SSH, the Mac's login keychain is locked, so the script asks for your Mac password to unlock it for code signing. The build number defaults to the current UTC time (`YYYYMMDDHHMM`), so each upload is higher than the last. Use `--build N` to choose one, `--no-upload` for a dry run, and `--help` for all options. Archives and logs go to `~/Builds/DaneTasks/<build>/` on the Mac. The build shows in TestFlight after Apple processes it, usually 5–15 minutes. To ship a new version number, change `MARKETING_VERSION` in `project.yml`.
+
 ## First run
 
 1. Open **Settings**, enter the server address (for example `https://tasks.example.com`) and the `API_TOKEN`, then tap **Save**.
