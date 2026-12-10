@@ -187,6 +187,7 @@ pub(crate) mod fake {
     pub(crate) struct FakeSender {
         answers: Mutex<HashMap<String, Answer>>,
         pushes: Mutex<Vec<(String, Option<ItemId>)>>,
+        badges: Mutex<Vec<serde_json::Value>>,
 
         /// Notified after each push is recorded.
         pub(crate) pushed: Notify,
@@ -202,6 +203,10 @@ pub(crate) mod fake {
         pub(crate) fn take_pushes(&self) -> Vec<(String, Option<ItemId>)> {
             std::mem::take(&mut *self.pushes.lock())
         }
+
+        pub(crate) fn take_badges(&self) -> Vec<serde_json::Value> {
+            std::mem::take(&mut *self.badges.lock())
+        }
     }
 
     impl PushSender for FakeSender {
@@ -213,6 +218,9 @@ pub(crate) mod fake {
             self.pushes
                 .lock()
                 .push((device.token.clone(), notification.item_id().cloned()));
+            self.badges.lock().push(
+                serde_json::to_value(notification).expect("notification serializes")["aps"]["badge"].clone()
+            );
             self.pushed.notify_one();
 
             let answer = self.answers.lock().get(&device.token).cloned();

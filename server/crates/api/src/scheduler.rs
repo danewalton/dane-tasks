@@ -14,6 +14,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use chrono_tz::Tz;
 use sqlx::SqlitePool;
 use tokio::task::JoinHandle;
 use tokio::time::{self, MissedTickBehavior};
@@ -23,6 +24,7 @@ use dane_tasks_shared::Timestamp;
 
 use crate::AppState;
 use crate::apns::{self, Notification, PushSender};
+use crate::dates::start_of_tomorrow;
 use crate::error::ErrorChain;
 use crate::store;
 use crate::store::reminders;
@@ -39,10 +41,15 @@ const BATCH: u32 = 50;
 /// the handle before closing the database.
 pub fn spawn(state: &AppState, cancel: CancellationToken) -> Option<JoinHandle<()>> {
     let sender = state.push.clone()?;
-    Some(tokio::spawn(run(state.db.clone(), sender, cancel)))
+    Some(tokio::spawn(run(
+        state.db.clone(),
+        sender,
+        state.config.default_timezone,
+        cancel,
+    )))
 }
 
-async fn run(db: SqlitePool, sender: Arc<dyn PushSender>, cancel: CancellationToken) {
+async fn run(db: SqlitePool, sender: Arc<dyn PushSender>, timezone: Tz, cancel: CancellationToken) {
     // If a tick runs long, skip the missed ticks instead of running them back to back.
     let mut interval = time::interval(PERIOD);
     interval.set_missed_tick_behavior(MissedTickBehavior::Skip);
@@ -60,7 +67,7 @@ async fn run(db: SqlitePool, sender: Arc<dyn PushSender>, cancel: CancellationTo
         // Dropping a tick part way is safe: items not yet marked are sent again on the next
         // start. A push that Apple accepted just before shutdown may be sent twice.
         let Some(result) = cancel
-            .run_until_cancelled(tick(&db, sender.as_ref(), Timestamp::now()))
+            .run_until_cancelled(tick(&db, sender.as_ref(), Timestamp::now(), timezone))
             .await
         else {
             break;
@@ -106,6 +113,7 @@ async fn tick(
     db: &SqlitePool,
     sender: &dyn PushSender,
     now: Timestamp,
+    timezone: Tz,
 ) -> Result<Tick, sqlx::Error> {
     let due = reminders::due(db, now, BATCH).await?;
     if due.is_empty() {
@@ -124,7 +132,8 @@ async fn tick(
             break;
         }
 
-        let notification = Notification::reminder(reminder);
+        let badge = store::items::due_count(db, start_of_tomorrow(now.into(), timezone)).await?;
+        let notification = Notification::reminder(reminder, badge);
         let summary = apns::send_to_devices(db, sender, &mut devices, &notification).await;
         if summary.sent > 0
             && reminders::mark_notified(db, &reminder.id, reminder.remind_at, now).await?
@@ -250,11 +259,77 @@ mod tests {
         }
 
         async fn tick_at(&self, now: Timestamp) -> Tick {
-            timeout(WAIT, tick(&self.db, &self.sender, now))
+            timeout(WAIT, tick(&self.db, &self.sender, now, chrono_tz::UTC))
                 .await
                 .expect("tick finishes")
                 .expect("tick succeeds")
         }
+    }
+
+    #[tokio::test]
+    async fn badges_are_absolute_due_counts_not_reminder_or_device_counts() {
+        let fx = Fixture::new().await;
+        fx.add_device("aa").await;
+        fx.add_device("bb").await;
+        let overdue = fx.add_item("Overdue", -2).await;
+        let today = fx.add_item("Today", -1).await;
+        let tomorrow = fx.add_item("Tomorrow", -1).await;
+        let completed = fx.add_item("Completed", -1).await;
+        fx.add_item("Reminder without due date", -1).await;
+        let end = crate::dates::start_of_tomorrow(fx.now.into(), chrono_tz::UTC);
+        for (id, due_at) in [
+            (&overdue, fx.at(-2_880)),
+            (
+                &today,
+                end.checked_sub(chrono::TimeDelta::seconds(1))
+                    .expect("in range"),
+            ),
+            (&tomorrow, end),
+            (&completed, fx.at(-60)),
+        ] {
+            sqlx::query("UPDATE items SET due_at = ? WHERE id = ?")
+                .bind(due_at)
+                .bind(id)
+                .execute(&fx.db)
+                .await
+                .expect("set due time");
+        }
+        store::items::complete(&fx.db, &completed)
+            .await
+            .expect("complete");
+
+        assert_eq!(
+            fx.tick_at(fx.now).await,
+            Tick::Pushed {
+                due: 4,
+                notified: 4
+            }
+        );
+        assert_eq!(fx.sender.take_badges(), vec![serde_json::json!(2); 8]);
+
+        store::items::complete(&fx.db, &overdue)
+            .await
+            .expect("complete overdue");
+        store::items::snooze(
+            &fx.db,
+            &today,
+            SnoozeRequest {
+                minutes: None,
+                until: Some(fx.at(-1)),
+            },
+        )
+        .await
+        .expect("reschedule reminder");
+        fx.tick_at(fx.now).await;
+        assert_eq!(fx.sender.take_badges(), vec![serde_json::json!(1); 2]);
+
+        store::items::complete(&fx.db, &today)
+            .await
+            .expect("complete today");
+        let undated = fx.add_item("Another reminder", -1).await;
+        fx.tick_at(fx.now).await;
+        assert_eq!(fx.sender.take_badges(), vec![serde_json::json!(0); 2]);
+        assert_eq!(fx.notified_at(&undated).await, Some(fx.now));
     }
 
     #[tokio::test]
@@ -468,7 +543,12 @@ mod tests {
         let sender = Arc::new(FakeSender::default());
         sender.answer("aa", Answer::Hang);
         let cancel = CancellationToken::new();
-        let task = tokio::spawn(run(fx.db.clone(), sender.clone(), cancel.clone()));
+        let task = tokio::spawn(run(
+            fx.db.clone(),
+            sender.clone(),
+            chrono_tz::UTC,
+            cancel.clone(),
+        ));
 
         // The first tick starts at once; wait until it is stuck sending.
         timeout(WAIT, sender.pushed.notified())
@@ -490,6 +570,7 @@ mod tests {
         let task = tokio::spawn(run(
             fx.db.clone(),
             Arc::new(FakeSender::default()),
+            chrono_tz::UTC,
             cancel.clone(),
         ));
 

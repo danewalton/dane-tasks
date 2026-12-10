@@ -27,18 +27,20 @@ pub struct Notification {
     item_id: Option<ItemId>,
 
     time_sensitive: bool,
+    badge: Option<u32>,
 }
 
 impl Notification {
     /// The alert for a due reminder: the item title, its list name, and a preview of its
     /// notes.
-    pub(crate) fn reminder(reminder: &DueReminder) -> Self {
+    pub(crate) fn reminder(reminder: &DueReminder, badge: u32) -> Self {
         Self {
             title: preview(&reminder.title, TITLE_CHARS).unwrap_or_else(|| "Reminder".into()),
             subtitle: preview(&reminder.list_name, SUBTITLE_CHARS),
             body: preview(&reminder.notes, BODY_CHARS),
             item_id: Some(reminder.id.clone()),
             time_sensitive: is_time_sensitive(reminder.priority, Some(reminder.remind_at)),
+            badge: Some(badge),
         }
     }
 
@@ -51,6 +53,7 @@ impl Notification {
             body: Some("Push notifications from dane-tasks are working.".into()),
             item_id: None,
             time_sensitive: false,
+            badge: None,
         }
     }
 
@@ -74,6 +77,9 @@ impl Serialize for Notification {
         struct Aps<'a> {
             alert: Alert<'a>,
             sound: &'static str,
+
+            #[serde(skip_serializing_if = "Option::is_none")]
+            badge: Option<u32>,
 
             #[serde(skip_serializing_if = "Option::is_none")]
             category: Option<&'static str>,
@@ -101,6 +107,7 @@ impl Serialize for Notification {
                     body: self.body.as_deref(),
                 },
                 sound: "default",
+                badge: self.badge,
                 category: self.item_id.as_ref().map(|_| CATEGORY),
                 interruption_level: self.time_sensitive.then_some("time-sensitive"),
             },
@@ -156,7 +163,8 @@ mod tests {
 
     #[test]
     fn reminder_payload_matches_the_contract() {
-        let notification = Notification::reminder(&due("  Ask about cleaning  ", Priority::NONE));
+        let notification =
+            Notification::reminder(&due("  Ask about cleaning  ", Priority::NONE), 3);
 
         assert_eq!(
             serde_json::to_value(&notification).expect("payload serializes"),
@@ -168,6 +176,7 @@ mod tests {
                         "body": "Ask about cleaning"
                     },
                     "sound": "default",
+                    "badge": 3,
                     "category": "REMINDER_ACTIONS",
                     "interruption-level": "time-sensitive"
                 },
@@ -178,9 +187,10 @@ mod tests {
 
     #[test]
     fn empty_notes_leave_out_the_body() {
-        let notification = Notification::reminder(&due(" \n ", Priority::HIGH));
+        let notification = Notification::reminder(&due(" \n ", Priority::HIGH), 0);
 
         let value = serde_json::to_value(&notification).expect("payload serializes");
+        assert_eq!(value["aps"]["badge"], 0);
         assert_eq!(
             value["aps"]["alert"],
             json!({ "title": "Call dentist", "subtitle": "Personal" })

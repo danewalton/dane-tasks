@@ -21,7 +21,7 @@ use axum::body::Bytes;
 use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode};
 use axum::routing::post;
-use chrono::{DateTime, Days, NaiveTime, TimeZone as _, Utc};
+use chrono::{DateTime, Utc};
 use chrono_tz::Tz;
 use serde::Deserialize;
 
@@ -29,6 +29,7 @@ use dane_tasks_shared::{CaptureRequest, ErrorCode, Item, ItemId, List, Section, 
 
 use crate::AppState;
 use crate::capture::{self, CaptureError};
+use crate::dates::start_of_tomorrow;
 use crate::error::{ApiError, ErrorChain};
 use crate::store::{self, StoreError};
 
@@ -272,31 +273,6 @@ fn local_time(time: Timestamp, timezone: Tz) -> String {
         .with_timezone(&timezone)
         .format("%a %b %-d %H:%M")
         .to_string()
-}
-
-/// The first moment of tomorrow in `timezone`, so "due today" means due before it.
-fn start_of_tomorrow(now: DateTime<Utc>, timezone: Tz) -> Timestamp {
-    let tomorrow = now
-        .with_timezone(&timezone)
-        .date_naive()
-        .checked_add_days(Days::new(1))
-        .map(|date| date.and_time(NaiveTime::MIN));
-    // Midnight can be skipped by a daylight-saving jump in some zones; the hour after it
-    // always exists.
-    let start = tomorrow.and_then(|midnight| {
-        timezone
-            .from_local_datetime(&midnight)
-            .earliest()
-            .or_else(|| {
-                timezone
-                    .from_local_datetime(&(midnight + chrono::TimeDelta::hours(1)))
-                    .earliest()
-            })
-    });
-
-    start
-        .and_then(|start| Timestamp::try_from(start.with_timezone(&Utc)).ok())
-        .unwrap_or_else(Timestamp::now)
 }
 
 /// What a tapped button asks for. See the module docs for the text form.

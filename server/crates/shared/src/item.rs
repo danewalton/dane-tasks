@@ -33,6 +33,18 @@ pub struct Item {
     pub updated_at: Timestamp,
 }
 
+/// Query string of `GET /api/items`.
+#[derive(Debug, Serialize, Deserialize)]
+pub struct SearchItemsQuery {
+    pub q: String,
+}
+
+/// Matching open and recently completed items.
+#[derive(Debug, Serialize, Deserialize)]
+pub struct SearchItemsResponse {
+    pub items: Vec<Item>,
+}
+
 /// How important an item is: 0 = none, 1 = low, 2 = medium, 3 = high.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(try_from = "u8", into = "u8")]

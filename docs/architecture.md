@@ -164,6 +164,12 @@ All `/api/*` routes require `Authorization: Bearer <API_TOKEN>` (except webhook 
 
 ### Items
 
+- `GET /api/items?q=<text>` — search all lists → `200 { "items": [...] }`, with full item objects.
+  - Requires the same bearer token as other item routes. Missing or blank `q` returns the standard `400 invalid_request` error.
+  - Trims the query and matches it as one literal substring in either title or notes. ASCII letters ignore case; other characters match exactly. `%`, `_`, quotes, and backslashes have no special meaning. Clients URL-encode the text, not build SQL patterns.
+  - Includes all matching open tasks and tasks completed in the last 30 days (inclusive, measured by server time). Old completed tasks and `raw_input` are not searched.
+  - Open tasks come first, then completed tasks; within each group order is `list_id`, `sort_order`, `created_at`, `id`. There is no client-specific filtering or result limit.
+  - An empty result is `{ "items": [] }`. Clients show errors, not an empty-results message, if the request fails.
 - `POST /api/items` — direct create `{ list_id, section_id?, title, notes?, due_at?, remind_at?, priority? }` → `201`
 - `PATCH /api/items/:id` — partial update for title, notes, `list_id`, `section_id`, `due_at`, `remind_at`, `priority`, `sort_order`, `completed_at`.
   - **Rule:** If `remind_at` is updated to a new timestamp, the server clears `notified_at = NULL` so the snoozed/rescheduled reminder fires again.
@@ -213,6 +219,7 @@ Sent over HTTP/2 to `https://api.sandbox.push.apple.com/3/device/<token>` or `ht
         "body": "Notes preview if present"
       },
       "sound": "default",
+      "badge": 3,
       "category": "REMINDER_ACTIONS",
       "interruption-level": "time-sensitive"
     },
@@ -222,6 +229,8 @@ Sent over HTTP/2 to `https://api.sandbox.push.apple.com/3/device/<token>` or `ht
 
 - `title` is the item title, and `subtitle` is its list name. `body` is a preview of the notes, cut to 300 characters, and is left out when the notes are empty.
 - `interruption-level` is `time-sensitive` when `priority >= 2` or `remind_at` is set. Otherwise it is left out, so the alert uses the default level.
+- Reminder `badge` is the absolute count of open tasks with `due_at` before tomorrow's start in `DEFAULT_TIMEZONE`: overdue plus due today. It ignores `remind_at`, excludes completed/undated tasks, and counts each task once, regardless of devices or reminders sent. It is read again for each reminder, never incremented.
+- iOS replaces its badge from the full open-task snapshot after refreshing, using the device's calendar day. Keep the device timezone and `DEFAULT_TIMEZONE` aligned for matching day boundaries. Cached state at launch and a received foreground notification must not increment or overwrite the refreshed count.
 - The `POST /api/devices/test-push` alert has no `item_id` and no `category`, so it shows no action buttons.
 
 The scheduler checks every 30 seconds for open items with `remind_at <= now` and `notified_at = NULL`. It sets `notified_at` only after at least one device accepts the push, so a failed push is retried on the next check. Apple responses `410`, or `400` with reason `BadDeviceToken`, `DeviceTokenNotForTopic`, or `Unregistered`, delete that device token.

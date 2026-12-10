@@ -10,6 +10,38 @@ use super::{Entity, StoreError, begin_write, new_id, required_text};
 
 const EMPTY_TITLE: &str = "title must not be empty";
 
+/// Literal substring search, with the same completed window for every client.
+pub(crate) async fn search(
+    pool: &SqlitePool,
+    query: &str,
+    now: Timestamp,
+) -> Result<Vec<Item>, StoreError> {
+    let query = required_text(query, "q must not be empty")?;
+    let since = now.checked_sub(TimeDelta::days(30)).unwrap_or(now);
+    Ok(sqlx::query_as(
+        "SELECT * FROM items
+         WHERE (completed_at IS NULL OR completed_at >= ?)
+           AND (instr(lower(title), lower(?)) > 0 OR instr(lower(notes), lower(?)) > 0)
+         ORDER BY completed_at IS NOT NULL, list_id, sort_order, created_at, id",
+    )
+    .bind(since)
+    .bind(&query)
+    .bind(&query)
+    .fetch_all(pool)
+    .await?)
+}
+
+/// Counts each open task once, based only on its due time (not its reminder).
+pub(crate) async fn due_count(pool: &SqlitePool, before: Timestamp) -> Result<u32, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT COUNT(*) FROM items
+         WHERE completed_at IS NULL AND due_at IS NOT NULL AND due_at < ?",
+    )
+    .bind(before)
+    .fetch_one(pool)
+    .await
+}
+
 /// A new item before it gets an id and timestamps.
 ///
 /// Capture builds these from the LLM output and sets `raw_input` to the captured text.

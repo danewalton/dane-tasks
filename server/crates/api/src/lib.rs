@@ -13,6 +13,7 @@ pub mod shutdown;
 
 mod app;
 mod auth;
+mod dates;
 mod error;
 mod extract;
 mod routes;

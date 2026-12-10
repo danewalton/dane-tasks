@@ -1,11 +1,108 @@
 mod common;
 
-use axum::http::StatusCode;
+use axum::http::{Method, StatusCode};
 use chrono::TimeDelta;
 use serde_json::json;
 
-use common::TestApp;
-use dane_tasks_shared::{ErrorCode, Item, ItemId, Priority, Timestamp};
+use common::{TestApp, request};
+use dane_tasks_shared::{ErrorCode, Item, ItemId, Priority, SearchItemsResponse, Timestamp};
+
+#[tokio::test]
+async fn search_matches_titles_and_notes_in_all_lists_and_recent_completions() {
+    let app = TestApp::new().await;
+    let inbox = app.inbox().await;
+    let other = app.create_list("Other").await;
+    let title_match = app
+        .create_item(json!({
+            "list_id": inbox.id, "title": "Call DENTIST"
+        }))
+        .await;
+    let notes_match = app
+        .create_item(json!({
+            "list_id": other.id, "title": "Appointment", "notes": "ask dentist about cleaning"
+        }))
+        .await;
+    let recent = app
+        .create_item(json!({
+            "list_id": other.id, "title": "Dentist paperwork"
+        }))
+        .await;
+    let old = app
+        .create_item(json!({
+            "list_id": inbox.id, "title": "Old dentist visit"
+        }))
+        .await;
+    app.create_item(json!({ "list_id": inbox.id, "title": "Unrelated" }))
+        .await;
+    for (id, age) in [(&recent.id, 29), (&old.id, 31)] {
+        sqlx::query("UPDATE items SET completed_at = ? WHERE id = ?")
+            .bind(
+                Timestamp::now()
+                    .checked_sub(TimeDelta::days(age))
+                    .expect("in range"),
+            )
+            .bind(id)
+            .execute(app.db())
+            .await
+            .expect("set completion");
+    }
+
+    let response: SearchItemsResponse = app
+        .get("/api/items?q=%20dentist%20")
+        .await
+        .expect_status(StatusCode::OK)
+        .json();
+    assert_eq!(response.items.len(), 3);
+    assert!(response.items.contains(&title_match));
+    assert!(response.items.contains(&notes_match));
+    assert_eq!(
+        response.items.last().expect("completed result").id,
+        recent.id
+    );
+    assert!(!response.items.contains(&old));
+
+    let empty: SearchItemsResponse = app
+        .get("/api/items?q=missing")
+        .await
+        .expect_status(StatusCode::OK)
+        .json();
+    assert!(empty.items.is_empty());
+}
+
+#[tokio::test]
+async fn search_uses_literal_text_and_standard_auth_and_errors() {
+    let app = TestApp::new().await;
+    let inbox = app.inbox().await;
+    let literal = app
+        .create_item(json!({
+            "list_id": inbox.id, "title": "100%_ + café's \\ notes"
+        }))
+        .await;
+    app.create_item(json!({ "list_id": inbox.id, "title": "100 percent" }))
+        .await;
+    let response: SearchItemsResponse = app
+        .get("/api/items?q=100%25_%20%2B%20caf%C3%A9%27s%20%5C")
+        .await
+        .expect_status(StatusCode::OK)
+        .json();
+    assert_eq!(response.items, [literal]);
+
+    for uri in [
+        "/api/items",
+        "/api/items?q=",
+        "/api/items?q=%20%20",
+        "/api/items?q=x&q=y",
+    ] {
+        app.get(uri)
+            .await
+            .expect_error(StatusCode::BAD_REQUEST, ErrorCode::InvalidRequest);
+    }
+    for token in [None, Some("wrong")] {
+        app.send(request(Method::GET, "/api/items?q=x", token, None))
+            .await
+            .expect_error(StatusCode::UNAUTHORIZED, ErrorCode::Unauthorized);
+    }
+}
 
 async fn set_notified_at(app: &TestApp, id: &ItemId, notified_at: &str) {
     sqlx::query("UPDATE items SET notified_at = ? WHERE id = ?")

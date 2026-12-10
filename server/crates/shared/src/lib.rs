@@ -10,7 +10,8 @@ pub use error::{ErrorBody, ErrorCode, ErrorDetail};
 pub use health::HealthResponse;
 pub use id::{ItemId, ListId, SectionId};
 pub use item::{
-    CreateItemRequest, InvalidPriority, Item, Priority, SnoozeRequest, UpdateItemRequest,
+    CreateItemRequest, InvalidPriority, Item, Priority, SearchItemsQuery, SearchItemsResponse,
+    SnoozeRequest, UpdateItemRequest,
 };
 pub use list::{CreateListRequest, INBOX_LIST_NAME, List, UpdateListRequest};
 pub use patch::Patch;
