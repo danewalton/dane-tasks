@@ -2,12 +2,13 @@ mod common;
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode, header};
+use chrono::TimeDelta;
 use serde_json::{Value, json};
 use wiremock::matchers::method;
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 use common::{TestApp, TestResponse, parsed, parser, test_config};
-use dane_tasks_shared::ErrorCode;
+use dane_tasks_shared::{ErrorCode, SearchItemsResponse, Timestamp};
 
 const CHAT_ID: i64 = 4242;
 const SECRET: &str = "telegram-secret";
@@ -92,9 +93,11 @@ async fn bad_or_missing_secret_is_rejected() {
     let (app, server) = telegram_app().await;
 
     for secret in [None, Some("wrong"), Some("")] {
-        send_update(&app, secret, text_update(CHAT_ID, "buy milk"))
-            .await
-            .expect_error(StatusCode::UNAUTHORIZED, ErrorCode::Unauthorized);
+        for text in ["buy milk", "/find milk"] {
+            send_update(&app, secret, text_update(CHAT_ID, text))
+                .await
+                .expect_error(StatusCode::UNAUTHORIZED, ErrorCode::Unauthorized);
+        }
     }
 
     assert!(app.state().await.items.is_empty());
@@ -112,6 +115,9 @@ async fn other_chats_are_ignored() {
     let (app, server) = telegram_app().await;
 
     send_update(&app, Some(SECRET), text_update(CHAT_ID + 1, "buy milk"))
+        .await
+        .expect_status(StatusCode::OK);
+    send_update(&app, Some(SECRET), text_update(CHAT_ID + 1, "/find milk"))
         .await
         .expect_status(StatusCode::OK);
     send_update(&app, Some(SECRET), button_update(CHAT_ID + 1, "undo:x"))
@@ -214,6 +220,215 @@ async fn inbox_command_lists_items_and_done_completes_one() {
     assert!(items[0].completed_at.is_some());
     // Commands are not captured as items.
     assert_eq!(items.len(), 1);
+}
+
+#[tokio::test]
+async fn find_searches_titles_notes_and_recent_completed_across_lists() {
+    let (app, server) = telegram_app().await;
+    let inbox = app.inbox().await;
+    let other = app.create_list("Other").await;
+    let title_match = app
+        .create_item(json!({ "list_id": inbox.id, "title": "Call DENTIST" }))
+        .await;
+    let notes_match = app
+        .create_item(json!({
+            "list_id": other.id, "title": "Appointment", "notes": "ask dentist about cleaning"
+        }))
+        .await;
+    let recent = app
+        .create_item(json!({ "list_id": other.id, "title": "Dentist paperwork" }))
+        .await;
+    let old = app
+        .create_item(json!({ "list_id": inbox.id, "title": "Old dentist visit" }))
+        .await;
+    let unrelated = app
+        .create_item(json!({ "list_id": inbox.id, "title": "Unrelated" }))
+        .await;
+    sqlx::query("UPDATE items SET raw_input = 'dentist' WHERE id = ?")
+        .bind(&unrelated.id)
+        .execute(app.db())
+        .await
+        .expect("set raw input");
+    for (id, age) in [(&recent.id, 29), (&old.id, 31)] {
+        sqlx::query("UPDATE items SET completed_at = ? WHERE id = ?")
+            .bind(
+                Timestamp::now()
+                    .checked_sub(TimeDelta::days(age))
+                    .expect("completion time is in range"),
+            )
+            .bind(id)
+            .execute(app.db())
+            .await
+            .expect("set completion");
+    }
+
+    send_update(
+        &app,
+        Some(SECRET),
+        text_update(CHAT_ID, "/find@my_bot  dEnTiSt \n"),
+    )
+    .await
+    .expect_status(StatusCode::OK);
+
+    let calls = bot_calls(&server, "sendMessage").await;
+    assert_eq!(calls.len(), 1);
+    let text = calls[0]["text"].as_str().expect("reply text");
+    assert!(text.starts_with("Search results (3):"), "{text}");
+    for item in [&title_match, &notes_match] {
+        assert!(text.contains(&item.title), "{text}");
+        assert!(text.find(&item.title) < text.find(&recent.title), "{text}");
+    }
+    assert!(text.contains("Dentist paperwork (completed)"), "{text}");
+    assert!(
+        !text.contains(&old.title) && !text.contains(&unrelated.title),
+        "{text}"
+    );
+    let buttons = calls[0]["reply_markup"]["inline_keyboard"]
+        .as_array()
+        .expect("inline keyboard");
+    let api: SearchItemsResponse = app
+        .get("/api/items?q=dentist")
+        .await
+        .expect_status(StatusCode::OK)
+        .json();
+    let expected: Vec<_> = api
+        .items
+        .iter()
+        .filter(|item| item.completed_at.is_none())
+        .map(|item| format!("done:{}", item.id))
+        .collect();
+    let actual: Vec<_> = buttons
+        .iter()
+        .map(|row| row[0]["callback_data"].as_str().expect("callback data"))
+        .collect();
+    assert_eq!(actual, expected);
+    let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM items")
+        .fetch_one(app.db())
+        .await
+        .expect("count items");
+    assert_eq!(count, 5);
+}
+
+#[tokio::test]
+async fn find_literal_query_matches_url_encoded_api_and_completed_has_no_button() {
+    let (app, server) = telegram_app().await;
+    let inbox = app.inbox().await;
+    let literal = app
+        .create_item(json!({
+            "list_id": inbox.id, "title": "100%_ + café's \\ notes"
+        }))
+        .await;
+    app.create_item(json!({ "list_id": inbox.id, "title": "100 percent" }))
+        .await;
+    app.post(&format!("/api/items/{}/complete", literal.id), json!({}))
+        .await
+        .expect_status(StatusCode::OK);
+    let api: SearchItemsResponse = app
+        .get("/api/items?q=100%25_%20%2B%20caf%C3%A9%27s%20%5C")
+        .await
+        .expect_status(StatusCode::OK)
+        .json();
+    assert_eq!(api.items.len(), 1);
+    assert_eq!(api.items[0].id, literal.id);
+
+    send_update(
+        &app,
+        Some(SECRET),
+        text_update(CHAT_ID, "/find 100%_ + café's \\"),
+    )
+    .await
+    .expect_status(StatusCode::OK);
+
+    let calls = bot_calls(&server, "sendMessage").await;
+    assert_eq!(calls.len(), 1);
+    let text = calls[0]["text"].as_str().expect("reply text");
+    assert_eq!(
+        text,
+        format!("Search results (1):\n• {} (completed)", api.items[0].title)
+    );
+    assert!(calls[0].get("reply_markup").is_none());
+}
+
+#[tokio::test]
+async fn find_missing_query_shows_usage_and_commands_are_never_captured() {
+    let (app, server) = telegram_app().await;
+    for text in ["/find", "/find \t\n", "/find@my_bot", "/FIND@my_bot \n"] {
+        send_update(&app, Some(SECRET), text_update(CHAT_ID, text))
+            .await
+            .expect_status(StatusCode::OK);
+    }
+    let calls = bot_calls(&server, "sendMessage").await;
+    assert_eq!(calls.len(), 4);
+    for call in &calls {
+        assert!(
+            call["text"]
+                .as_str()
+                .expect("reply text")
+                .starts_with("Usage: /find <text>")
+        );
+        assert!(call.get("reply_markup").is_none());
+    }
+    for text in ["/unknown", "/", "/ \n", "/find absent"] {
+        send_update(&app, Some(SECRET), text_update(CHAT_ID, text))
+            .await
+            .expect_status(StatusCode::OK);
+    }
+    let calls = bot_calls(&server, "sendMessage").await;
+    assert_eq!(
+        calls.last().expect("search reply")["text"],
+        "No matching tasks found."
+    );
+    assert!(app.state().await.items.is_empty());
+}
+
+#[tokio::test]
+async fn find_database_error_is_not_reported_as_no_results() {
+    let (app, server) = telegram_app().await;
+    app.db().close().await;
+
+    send_update(&app, Some(SECRET), text_update(CHAT_ID, "/find milk"))
+        .await
+        .expect_error(StatusCode::INTERNAL_SERVER_ERROR, ErrorCode::Internal);
+
+    assert!(bot_calls(&server, "sendMessage").await.is_empty());
+}
+
+#[tokio::test]
+async fn find_explains_truncation_and_stays_within_telegram_limits() {
+    let (app, server) = telegram_app().await;
+    let inbox = app.inbox().await;
+    for _ in 0..21 {
+        app.create_item(json!({
+            "list_id": inbox.id,
+            "title": format!("needle {}", "🌱".repeat(300)),
+            "due_at": "2026-12-10T09:00:00Z"
+        }))
+        .await;
+    }
+    send_update(&app, Some(SECRET), text_update(CHAT_ID, "/find needle"))
+        .await
+        .expect_status(StatusCode::OK);
+
+    let calls = bot_calls(&server, "sendMessage").await;
+    assert_eq!(calls.len(), 1);
+    let text = calls[0]["text"].as_str().expect("reply text");
+    assert!(text.encode_utf16().count() <= 4096);
+    assert!(text.contains("1 more (showing first 20 results)"), "{text}");
+    assert!(text.contains("Long titles shortened."), "{text}");
+    assert_eq!(text.matches("\n• ").count(), 20);
+    let buttons = calls[0]["reply_markup"]["inline_keyboard"]
+        .as_array()
+        .expect("inline keyboard");
+    assert_eq!(buttons.len(), 20);
+    for row in buttons {
+        assert!(
+            row[0]["callback_data"]
+                .as_str()
+                .expect("callback data")
+                .len()
+                <= 64
+        );
+    }
 }
 
 #[tokio::test]

@@ -194,6 +194,7 @@ Each route returns `404` when its settings are not configured, and `401` when th
   - Updates from any other chat are ignored with `200`, so Telegram does not retry them.
   - Plain text is captured. The bot replies with the saved items and an Undo button.
   - `/today` lists open items due before tomorrow (local time), and `/inbox` lists open `Inbox` items. Each listed item gets a Done button.
+  - `/find <text>` (also `/find@bot <text>`) uses the same search as `GET /api/items?q=`: trimmed literal title/notes substring, ASCII-insensitive, across all lists, open tasks plus the last 30 days completed, open first. Missing or blank text shows usage; commands are never captured. Completed results are labeled and have no Done button. List replies show at most 20 results and shorten long titles to fit Telegram limits, with explicit truncation notices. Search errors use the standard error response, never an empty-results reply.
   - Button `callback_data` (Telegram allows 64 bytes): `done:<item_id>` completes the item. `undo:<first_id>-<last_id>` (or `undo:<id>` for one item) deletes the items in that id range that share the capture's `raw_input`.
 - `POST /api/webhooks/email` — verified via `X-Webhook-Secret` and allowed sender list (e.g., from a Cloudflare Email Worker).
   - Request: `{ "from": "Name <me@example.com>", "subject": "...", "body": "..." }`. `subject` and `body` are optional. `from` may be a bare address or `Name <address>`, and is matched case-insensitively.
