@@ -48,6 +48,14 @@ extension AppState {
         items.lazy.filter { $0.listID == listID && !$0.isCompleted }.count
     }
 
+    /// Absolute icon badge: due before the next local midnight, not reminders.
+    public func dueBadgeCount(now: Date, calendar: Calendar = .current) -> Int {
+        let tomorrow = SnoozeDates.tomorrowMorning(after: now, calendar: calendar, hour: 0)
+        return Set(items.lazy.filter {
+            !$0.isCompleted && $0.dueAt.map { $0 < tomorrow } == true
+        }.map(\.id)).count
+    }
+
     /// Open items that are overdue, due today, or have a reminder today,
     /// earliest first. "Today" is the local day in `calendar.timeZone`.
     public func todayItems(now: Date, calendar: Calendar) -> [TaskItem] {

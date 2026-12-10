@@ -1,9 +1,10 @@
 import DaneTasksKit
 import Foundation
 import Observation
+import UserNotifications
 
 enum AppTab: Hashable {
-    case inbox, today, lists, settings
+    case inbox, today, lists, search, settings
 }
 
 struct ItemRoute: Identifiable, Hashable {
@@ -43,7 +44,17 @@ final class AppServices {
         let settings = AppSettings()
         let configuration = settings.configuration
         let api = APIClient(configuration: { configuration.get() })
-        let store = TaskStore(api: api, cache: LocalCache(directory: LocalCache.defaultDirectory()))
+        let badgeUpdater = BadgeUpdater { count in
+            try await UNUserNotificationCenter.current().setBadgeCount(count)
+        }
+        let store = TaskStore(
+            api: api,
+            cache: LocalCache(directory: LocalCache.defaultDirectory()),
+            badgeUpdater: badgeUpdater
+        )
+        badgeUpdater.onError = { [weak store] error in
+            store?.alertMessage = "Could not update the app badge: \(error.localizedDescription)"
+        }
         let services = AppServices(
             settings: settings,
             store: store,

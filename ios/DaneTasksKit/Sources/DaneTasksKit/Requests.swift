@@ -1,5 +1,13 @@
 import Foundation
 
+public struct ItemSearchResponse: Codable, Hashable, Sendable {
+    public var items: [TaskItem]
+
+    public init(items: [TaskItem]) {
+        self.items = items
+    }
+}
+
 // Request and response bodies from docs/architecture.md section 3.
 
 public struct CaptureRequest: Codable, Hashable, Sendable {

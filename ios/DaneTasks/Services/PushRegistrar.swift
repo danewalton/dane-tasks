@@ -47,19 +47,29 @@ final class PushRegistrar {
         )
     }
 
-    /// Asks once; later launches only re-register. Apple asks apps to register on
-    /// every launch because the token can change.
-    func requestPermissionAndRegister() async {
+    /// Call with allowPrompt only after saving credentials or an explicit tap.
+    func requestPermissionAndRegister(allowPrompt: Bool = true) async {
         let center = UNUserNotificationCenter.current()
-        do {
-            _ = try await center.requestAuthorization(options: [.alert, .sound, .badge])
-        } catch {
-            lastError = error.localizedDescription
-        }
         await refreshAuthorization()
+        let status: NotificationRegistrationPolicy.Authorization
+        switch authorization {
+        case .notDetermined: status = .notDetermined
+        case .authorized, .provisional, .ephemeral: status = .allowed
+        default: status = .denied
+        }
+        let action = NotificationRegistrationPolicy.action(authorization: status, allowPrompt: allowPrompt)
+        if action == .requestPermission {
+            do {
+                _ = try await center.requestAuthorization(options: [.alert, .sound, .badge])
+            } catch {
+                lastError = error.localizedDescription
+            }
+            await refreshAuthorization()
+        }
         switch authorization {
         case .authorized, .provisional, .ephemeral:
             UIApplication.shared.registerForRemoteNotifications()
+            await sendTokenToServer()
         default:
             break
         }

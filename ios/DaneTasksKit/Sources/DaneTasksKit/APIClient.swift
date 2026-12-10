@@ -145,6 +145,7 @@ extension APIError: LocalizedError {
 public protocol TasksAPI: Sendable {
     func health() async throws -> HealthStatus
     func fetchState(includeCompletedSince: Date?) async throws -> AppState
+    func searchItems(query: String) async throws -> ItemSearchResponse
     func capture(_ body: CaptureRequest) async throws -> CaptureResponse
 
     func createList(_ body: NewList) async throws -> TaskList
@@ -197,6 +198,12 @@ public struct APIClient: TasksAPI {
 
     public func capture(_ body: CaptureRequest) async throws -> CaptureResponse {
         try await call("POST", ["api", "capture"], body: body)
+    }
+
+    public func searchItems(query: String) async throws -> ItemSearchResponse {
+        try await call("GET", ["api", "items"], query: [
+            URLQueryItem(name: "q", value: query.trimmingCharacters(in: .whitespacesAndNewlines)),
+        ])
     }
 
     public func createList(_ body: NewList) async throws -> TaskList {
@@ -325,6 +332,8 @@ public struct APIClient: TasksAPI {
         }
         if !query.isEmpty, var components = URLComponents(url: url, resolvingAgainstBaseURL: false) {
             components.queryItems = query
+            // Form-style query parsing treats a literal "+" as a space.
+            components.percentEncodedQuery = components.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
             url = components.url ?? url
         }
         var request = URLRequest(url: url, timeoutInterval: 20)

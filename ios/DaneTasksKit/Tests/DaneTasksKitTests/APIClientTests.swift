@@ -6,6 +6,41 @@ import XCTest
 @testable import DaneTasksKit
 
 final class APIClientTests: XCTestCase {
+    func testSearchTrimsAndEncodesLiteralQueryAndPreservesFullResults() async throws {
+        let state = try Fixture.state()
+        let items = Array(state.items.reversed())
+        let server = MockServer { _ in Respond.json(ItemSearchResponse(items: items)) }
+        let query = "Milk+Tea & 100%_ \"notes\"\\é?"
+
+        let response = try await server.client.searchItems(query: " \n\(query)\n ")
+
+        XCTAssertEqual(response.items, items)
+        let request = try XCTUnwrap(server.requests.first)
+        XCTAssertEqual(MockServer.describe(request), "GET /api/items")
+        XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer test-token")
+        XCTAssertNil(request.httpBody)
+        let url = try XCTUnwrap(request.url)
+        XCTAssertEqual(URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems,
+                       [URLQueryItem(name: "q", value: query)])
+        XCTAssertTrue(url.absoluteString.contains("%2B"))
+        XCTAssertFalse(url.absoluteString.contains("+"))
+    }
+
+    func testSearchUsesStandardErrorsInsteadOfEmptyResults() async throws {
+        let server = MockServer { _ in
+            Respond.error(401, code: "unauthorized", message: "Invalid token")
+        }
+        do {
+            _ = try await server.client.searchItems(query: "milk")
+            XCTFail("expected unauthorized")
+        } catch let error as APIError {
+            XCTAssertEqual(error, .server(status: 401, code: "unauthorized", message: "Invalid token"))
+        }
+        server.handler = { _ in Respond.json(ItemSearchResponse(items: [])) }
+        let response = try await server.client.searchItems(query: "missing")
+        XCTAssertTrue(response.items.isEmpty)
+    }
+
     func testFetchStateSendsBearerTokenAndDecodes() async throws {
         let server = MockServer { _ in (200, try Fixture.data("state")) }
 

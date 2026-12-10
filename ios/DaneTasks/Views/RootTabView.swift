@@ -19,6 +19,9 @@ struct RootTabView: View {
             NavigationStack { ListsOverviewView() }
                 .tabItem { Label("Lists", systemImage: "list.bullet") }
                 .tag(AppTab.lists)
+            NavigationStack { SearchView(api: store.api) }
+                .tabItem { Label("Search", systemImage: "magnifyingglass") }
+                .tag(AppTab.search)
             NavigationStack { SettingsView() }
                 .tabItem { Label("Settings", systemImage: "gear") }
                 .tag(AppTab.settings)

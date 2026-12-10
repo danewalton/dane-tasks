@@ -16,6 +16,9 @@ ios/
 │   │   ├── APIClient.swift      # async/await client, injectable HTTPTransport
 │   │   ├── LocalCache.swift     # JSON disk cache + persisted outbox
 │   │   ├── TaskStore.swift      # @Observable store: optimistic updates, outbox replay
+│   │   ├── ItemSearch.swift     # isolated server search with stale-result guards
+│   │   ├── BadgeUpdater.swift   # serialized absolute icon badge writes
+│   │   ├── NotificationPolicy.swift # permission prompt / registration policy
 │   │   ├── StateQueries.swift   # Inbox, Today, sections, open counts
 │   │   ├── Notifications.swift  # REMINDER_ACTIONS ids, item_id, "tomorrow 09:00"
 │   │   └── SampleData.swift     # preview data
@@ -33,6 +36,8 @@ How it works:
 - Checking off, moving, and capturing change the screen at once. If the server rejects the change, it is undone and an alert explains why.
 - If the server can't be reached, `complete`, `snooze`, and `capture` wait in a small outbox saved to disk. They are sent in order on the next refresh. Replay stops at the first network or server error and tries again later. Entries the server rejects for good (for example `404` for a deleted item) are dropped so the queue can't get stuck.
 - The server URL is stored in `UserDefaults`. The API token is stored only in the Keychain (this device only, readable after first unlock so Lock Screen buttons work).
+- **Search** queries `GET /api/items?q=…` across every list, preserving server order (open first, then completed in the last 30 days). It matches one literal substring in titles or notes, ASCII case-insensitively. Results show notes and completion status; they are read-only and never replace the full cached snapshot. Clearing the field exits search; failures are shown with Retry.
+- The icon badge is an absolute count of open tasks due before tomorrow (overdue + due today), ignoring reminders and completed/undated tasks. A full refresh establishes the count; cached launch data never overwrites it. Local changes and queued offline actions update that count, including clearing it at zero. Foreground pushes refresh full state without applying their potentially stale badge. The app uses the device's local day; **keep its timezone aligned with server `DEFAULT_TIMEZONE`** for matching day boundaries. Badge-write errors appear as alerts.
 
 ## Generate the Xcode project
 
@@ -66,14 +71,14 @@ Run `xcodegen generate` again after adding or removing files.
 ## First run
 
 1. Open **Settings**, enter the server address (for example `https://tasks.example.com`) and the `API_TOKEN`, then tap **Save**.
-2. Allow notifications when asked. The app sends its device token to `POST /api/devices`.
+2. Notifications are not requested on first launch. After saving both server URL and token, allow notifications when asked, or use **Register for Notifications** explicitly. Already-authorized installations register with APNs on later launches without prompting. The app sends its device token to `POST /api/devices`.
 3. Tap **Send Test Push**. The app shows `sent / failed / removed`, or a note that push is turned off on the server (`apns_disabled`).
 
 Notification buttons (`Complete`, `Snooze 1 Hour`, `Tomorrow 9 AM`) run in the background without opening the app. If the phone is offline, the action waits in the outbox.
 
 ## Tests
 
-The tests cover the `DaneTasksKit` package: JSON fixtures from the contract, the API client, optimistic updates, outbox replay, and the "tomorrow 09:00" date math.
+The tests cover the `DaneTasksKit` package: JSON fixtures, API/query encoding and errors, search cancellation and stale responses, notification permission policy, badge date boundaries and serialized writes, optimistic/offline badge updates and refresh races, outbox replay, and "tomorrow 09:00" date math.
 
 In Xcode, select the **DaneTasks** scheme and press ⌘U (it runs the package tests). Or open `ios/DaneTasksKit/Package.swift` on its own and press ⌘U.
 

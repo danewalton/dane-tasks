@@ -71,8 +71,10 @@ struct SettingsView: View {
         token = ""
         saveMessage = "Saved."
         Task {
+            if settings.isConfigured {
+                await push.requestPermissionAndRegister()
+            }
             await store.refresh()
-            await push.sendTokenToServer()
         }
     }
 

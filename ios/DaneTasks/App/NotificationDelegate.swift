@@ -24,7 +24,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
         let center = UNUserNotificationCenter.current()
         center.delegate = self
         center.setNotificationCategories([PushRegistrar.reminderCategory])
-        Task { await services.push.requestPermissionAndRegister() }
+        Task { await services.push.requestPermissionAndRegister(allowPrompt: false) }
         return true
     }
 
@@ -59,12 +59,16 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
         withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void
     ) {
         completionHandler([.banner, .list, .sound])
+        // Never present aps.badge: it may predate local/offline changes.
+        Task { @MainActor in await self.services.store.refresh() }
     }
 
     private func handle(actionID: String, itemID: String?) async {
         guard let itemID else { return }
         if let action = ReminderAction(rawValue: actionID) {
             await services.store.handleReminderAction(action, itemID: itemID)
+            await services.store.refresh()
+            await services.store.waitForBadgeUpdates()
             return
         }
         if actionID == UNNotificationDefaultActionIdentifier {

@@ -40,6 +40,8 @@ public final class TaskStore {
     public private(set) var outbox: [OutboxEntry]
     public private(set) var isRefreshing = false
     public private(set) var lastSyncAt: Date?
+    /// Nil until a full server snapshot is available; launch cache is not authoritative.
+    public private(set) var badgeCount: Int?
     /// Last background sync problem, shown quietly (not as an alert).
     public private(set) var syncError: String?
     /// A failed user action to show in an alert. The view clears it.
@@ -49,9 +51,11 @@ public final class TaskStore {
 
     private let cache: LocalCache?
     private let now: @Sendable () -> Date
+    private let badgeUpdater: BadgeUpdater?
     @ObservationIgnored private var isReplaying = false
     /// Bumped on every local change, so `refresh` can tell when a snapshot is stale.
     @ObservationIgnored private var revision = 0
+    @ObservationIgnored private var activeWrites = 0
     /// Queued captures that the user undid while they were being sent.
     @ObservationIgnored private var undoneEntryIDs: Set<UUID> = []
     @ObservationIgnored private var sendingEntryID: UUID?
@@ -63,11 +67,13 @@ public final class TaskStore {
         api: any TasksAPI,
         cache: LocalCache?,
         initialState: AppState? = nil,
-        now: @escaping @Sendable () -> Date = { Date() }
+        now: @escaping @Sendable () -> Date = { Date() },
+        badgeUpdater: BadgeUpdater? = nil
     ) {
         self.api = api
         self.cache = cache
         self.now = now
+        self.badgeUpdater = badgeUpdater
         state = initialState ?? cache?.loadState() ?? .empty
         outbox = cache?.loadOutbox() ?? []
     }
@@ -80,6 +86,11 @@ public final class TaskStore {
 
     public var currentDate: Date { now() }
 
+    /// Background notification handlers wait before telling iOS they are done.
+    public func waitForBadgeUpdates() async {
+        await badgeUpdater?.waitForUpdates()
+    }
+
     // MARK: - Sync
 
     /// Sends queued changes, then reloads the full state from the server.
@@ -88,7 +99,7 @@ public final class TaskStore {
         isRefreshing = true
         defer { isRefreshing = false }
 
-        _ = await replayOutbox()
+        let replay = await replayOutbox()
 
         // A local change can land while the snapshot is in flight. The snapshot
         // may miss it, and applying it would undo the change on screen. Fetch
@@ -97,8 +108,9 @@ public final class TaskStore {
             let startRevision = revision
             do {
                 let snapshot = try await api.fetchState()
-                guard revision == startRevision else { continue }
+                guard revision == startRevision, activeWrites == 0 else { continue }
                 applySnapshot(snapshot)
+                if let error = replay.stoppedError { syncError = error }
                 return
             } catch {
                 syncError = Self.message(for: error)
@@ -256,6 +268,8 @@ public final class TaskStore {
             alertMessage = "This item is still waiting to sync."
             return
         }
+        beginWrite()
+        defer { endWrite() }
         mutateState { $0.upsert(update.applied(to: previous, now: now())) }
         do {
             let saved = try await api.updateItem(id: id, update)
@@ -268,6 +282,8 @@ public final class TaskStore {
 
     @discardableResult
     public func createItem(_ body: NewItem) async -> TaskItem? {
+        beginWrite()
+        defer { endWrite() }
         do {
             let item = try await api.createItem(body)
             mutateState { $0.upsert(item) }
@@ -280,6 +296,8 @@ public final class TaskStore {
 
     public func deleteItem(id: String) async {
         guard let previous = state.item(id: id) else { return }
+        beginWrite()
+        defer { endWrite() }
         mutateState { $0.removeItem(id: id) }
         if previous.isPlaceholder {
             // Deleting a queued capture's placeholder drops the queued text.
@@ -318,6 +336,8 @@ public final class TaskStore {
 
     public func deleteList(id: String) async {
         guard let list = state.list(id: id), !list.isInbox else { return }
+        beginWrite()
+        defer { endWrite() }
         let previous = state
         mutateState { state in
             state.lists.removeAll { $0.id == id }
@@ -409,6 +429,8 @@ public final class TaskStore {
             alertMessage = message
             return .failed(message)
         }
+        beginWrite()
+        defer { endWrite() }
         mutateState { $0.applyOptimistically(mutation, now: now()) }
 
         if !mayOvertakeQueue, !outbox.isEmpty {
@@ -486,6 +508,7 @@ public final class TaskStore {
         state = next
         revision &+= 1
         lastSyncAt = time
+        updateBadge()
         syncError = nil
         saveState()
     }
@@ -493,7 +516,28 @@ public final class TaskStore {
     private func mutateState(_ change: (inout AppState) -> Void) {
         change(&state)
         revision &+= 1
+        if lastSyncAt != nil { updateBadge() }
         saveState()
+    }
+
+    private func updateBadge() {
+        var effective = state
+        for entry in outbox {
+            effective.applyOptimistically(entry.mutation, now: now())
+        }
+        let count = effective.dueBadgeCount(now: now())
+        badgeCount = count
+        badgeUpdater?.setCount(count)
+    }
+
+    private func beginWrite() {
+        activeWrites += 1
+        revision &+= 1
+    }
+
+    private func endWrite() {
+        activeWrites -= 1
+        revision &+= 1
     }
 
     private func replaceSection(_ section: TaskSection) {
@@ -521,6 +565,7 @@ public final class TaskStore {
     }
 
     private func enqueue(_ mutation: PendingMutation, error: Error?) -> OutboxEntry {
+        if let error { syncError = Self.message(for: error) }
         let entry = OutboxEntry(
             mutation: mutation,
             createdAt: now(),
