@@ -94,12 +94,12 @@ With `APNS_KEY_PATH` blank, push is off and `POST /api/devices/test-push` return
 
    `app` is the Compose service name. `cloudflared` reaches it over the private Compose network, so the app needs no published port.
 
-### Cloudflare Access for `/quick-add` (optional)
+### Cloudflare Access for the browser pages (optional)
 
-Cloudflare Access puts a login page in front of a path. Use it only for the browser page:
+Cloudflare Access puts a login page in front of a path. Use it only for the browser pages, `/quick-add` and `/app`:
 
 1. Zero Trust > Access > Applications > **Add an application** > Self-hosted.
-2. Domain `tasks.yourdomain.com`, path `quick-add`.
+2. Domain `tasks.yourdomain.com`, path `quick-add`. Add a second destination with path `app`.
 3. Add a policy that allows only your email address.
 
 Do **not** put Access in front of `/api/*`, `/api/webhooks/*`, or `/healthz`. The iOS app and the CLI use the bearer token, and Telegram and the email worker cannot sign in to Access. Those routes check their own token or secret.

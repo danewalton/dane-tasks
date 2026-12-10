@@ -7,6 +7,7 @@ use axum::Router;
 
 use crate::AppState;
 
+mod app;
 mod capture;
 mod devices;
 mod health;
@@ -18,7 +19,9 @@ mod state;
 
 /// Routes that need no authentication.
 pub(crate) fn public() -> Router<AppState> {
-    health::routes().merge(quick_add::routes())
+    health::routes()
+        .merge(quick_add::routes())
+        .merge(app::routes())
 }
 
 /// Webhook routes under `/api/webhooks/*`.

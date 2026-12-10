@@ -97,6 +97,10 @@ timezone = "America/Los_Angeles"
 
 Keep this file private. `DANE_TASKS_URL`, `DANE_TASKS_TOKEN`, and `DANE_TASKS_TZ` override the saved values.
 
+## Browser app
+
+Open `https://<your-server>/app` to see and manage tasks in a browser. It asks for the API token once and keeps it in that browser. Use **Forget token** to remove it. `/quick-add` is a smaller page that only captures text.
+
 ## Where to start
 
 1. Read [docs/architecture.md](./docs/architecture.md) for the shared schema and API contract.

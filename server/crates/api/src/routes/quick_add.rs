@@ -15,8 +15,8 @@ use crate::AppState;
 const PAGE: &str = include_str!("quick_add.html");
 
 /// Lets the page run its own inline script and call only this server, and stops other
-/// sites from framing it.
-const CONTENT_SECURITY_POLICY: &str = "default-src 'none'; script-src 'unsafe-inline'; \
+/// sites from framing it. `/app` uses the same policy.
+pub(super) const CONTENT_SECURITY_POLICY: &str = "default-src 'none'; script-src 'unsafe-inline'; \
      style-src 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'; form-action 'none'";
 
 pub(super) fn routes() -> Router<AppState> {
