@@ -340,3 +340,63 @@ async fn check_placement(
         Some(_) => Ok(()),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{NewItem, create, search};
+    use dane_tasks_shared::{ListId, Priority, Timestamp};
+
+    #[tokio::test]
+    async fn search_includes_exactly_the_completed_window_and_ignores_raw_input() {
+        let directory = tempfile::tempdir().expect("temporary database directory");
+        let db = crate::db::connect(&format!(
+            "sqlite://{}?mode=rwc",
+            directory.path().join("tasks.db").display()
+        ))
+        .await
+        .expect("database");
+        let list_id: ListId = sqlx::query_scalar("SELECT id FROM lists WHERE name = 'Inbox'")
+            .fetch_one(&db)
+            .await
+            .expect("Inbox");
+        let item = create(
+            &db,
+            NewItem {
+                list_id,
+                section_id: None,
+                title: "Needle".into(),
+                notes: String::new(),
+                raw_input: Some("Only original input".into()),
+                due_at: None,
+                remind_at: None,
+                priority: Priority::NONE,
+            },
+        )
+        .await
+        .expect("create item");
+        let now: Timestamp = "2026-12-10T20:00:00Z".parse().expect("valid time");
+        for (completed_at, expected) in [("2026-11-10T20:00:00Z", 1), ("2026-11-10T19:59:59Z", 0)] {
+            sqlx::query("UPDATE items SET completed_at = ? WHERE id = ?")
+                .bind(completed_at)
+                .bind(&item.id)
+                .execute(&db)
+                .await
+                .expect("set completion");
+            assert_eq!(
+                search(&db, "needle", now).await.expect("search").len(),
+                expected
+            );
+        }
+        sqlx::query("UPDATE items SET completed_at = NULL WHERE id = ?")
+            .bind(&item.id)
+            .execute(&db)
+            .await
+            .expect("reopen");
+        assert!(
+            search(&db, "original", now)
+                .await
+                .expect("search")
+                .is_empty()
+        );
+    }
+}
