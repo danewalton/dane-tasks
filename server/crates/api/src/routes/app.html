@@ -32,7 +32,7 @@ button:disabled { cursor: wait; opacity: .55; }
 button.primary { background: var(--accent); color: var(--bg); border-color: var(--accent); font-weight: 600; }
 button.link { border: none; background: none; color: var(--accent); }
 button.danger { color: var(--danger); }
-input[type=text], input[type=datetime-local], select, textarea, input[type=password] {
+input[type=text], input[type=search], input[type=datetime-local], select, textarea, input[type=password] {
   border: 1px solid var(--line); background: var(--panel); border-radius: 7px; padding: 9px 10px; min-width: 0; width: 100%;
 }
 #layout { display: flex; min-height: 100vh; }
@@ -43,6 +43,7 @@ h1 { font-size: 16px; margin: 0; letter-spacing: -.3px; }
 #capture { display: grid; gap: 8px; margin-bottom: 24px; }
 #capture label { font-weight: 600; color: var(--accent); }
 #capture button { justify-self: start; }
+#search-form { display: grid; gap: 6px; margin-bottom: 20px; }
 nav ul { list-style: none; margin: 0 0 20px; padding: 0; }
 .nav-row { position: relative; display: flex; align-items: center; border-radius: 7px; margin: 3px 0; }
 .nav-row.active { background: var(--selected); color: var(--accent); }
@@ -93,7 +94,7 @@ ul.items:empty::before { content: "No tasks here. Enjoy the breathing room."; di
 .insert-after::after { bottom: 0; }
 .dragging { opacity: .4; }
 #status, #edit-status { min-height: 1.5em; margin: 20px 0 0; white-space: pre-wrap; color: var(--muted); overflow-wrap: anywhere; }
-#status.error, #edit-status.error { color: var(--danger); }
+#status.error, #edit-status.error, #content .error { color: var(--danger); }
 #edit-status:empty { display: none; }
 dialog { border: 1px solid var(--line); border-radius: 12px; padding: 24px; background: var(--panel); color: var(--text); width: min(540px, 95vw); box-shadow: var(--shadow); }
 dialog::backdrop { background: #0005; }
@@ -133,6 +134,10 @@ dialog .buttons { display: flex; justify-content: flex-end; gap: 8px; }
       <input id="capture-text" type="text" placeholder="Call the dentist tomorrow at 9am" aria-label="Capture text">
       <button class="primary" type="submit">Add task</button>
     </form>
+    <form id="search-form" role="search" autocomplete="off">
+      <label for="search-text">Search all tasks</label>
+      <input id="search-text" type="search" placeholder="Search titles and notes (/)" aria-keyshortcuts="/">
+    </form>
     <ul id="views"></ul>
     <p class="sidebar-heading">My lists</p>
     <ul id="lists"></ul>
@@ -143,6 +148,7 @@ dialog .buttons { display: flex; justify-content: flex-end; gap: 8px; }
     <div class="sidebar-footer">
       <button id="refresh" class="link" type="button">Refresh</button>
       <button id="forget" class="link" type="button">Forget token</button>
+      <button id="shortcuts" class="link" type="button" aria-keyshortcuts="?">Shortcuts</button>
     </div>
   </nav>
   <main><div class="main-inner">
@@ -160,7 +166,7 @@ dialog .buttons { display: flex; justify-content: flex-end; gap: 8px; }
     <p id="view-summary"></p>
     <div class="toolbar">
       <button id="new-section" class="link" type="button">+ Add section</button>
-      <label><input id="show-completed" type="checkbox"> Show completed (30 days)</label>
+      <label id="completed-control"><input id="show-completed" type="checkbox"> Show completed (30 days)</label>
     </div>
     <div id="content"></div>
     <form id="new-item" autocomplete="off">
@@ -204,6 +210,18 @@ dialog .buttons { display: flex; justify-content: flex-end; gap: 8px; }
     </div>
   </form>
 </dialog>
+<dialog id="shortcut-help" aria-labelledby="shortcut-title">
+  <h2 id="shortcut-title">Keyboard shortcuts</h2>
+  <ul>
+    <li><kbd>n</kbd> — Focus quick add</li>
+    <li><kbd>/</kbd> — Focus search</li>
+    <li><kbd>g</kbd> then <kbd>i</kbd> — Inbox</li>
+    <li><kbd>g</kbd> then <kbd>t</kbd> — Today</li>
+    <li><kbd>?</kbd> — Show this help</li>
+  </ul>
+  <p class="hint">Shortcuts pause while typing or while a dialog is open. Escape closes this help.</p>
+  <button id="close-shortcuts" type="button">Close</button>
+</dialog>
 </fieldset>
 
 <script>
@@ -224,6 +242,10 @@ let editing = null;
 let busy = false;
 let needsRefresh = false;
 let dragging = null;
+// Search results never replace the normal state snapshot or its saved ordering.
+let search = { query: "", items: [], loading: false, error: "" };
+let searchRequest = 0;
+let goStarted = 0;
 
 function show(message, isError) {
   statusLine.textContent = message;
@@ -243,6 +265,7 @@ function token() {
 
 $("forget").addEventListener("click", () => {
   localStorage.removeItem(TOKEN_KEY);
+  clearSearch();
   data = { lists: [], sections: [], items: [] };
   render();
   show("Token forgotten. Reload the page to enter it again.", false);
@@ -276,7 +299,57 @@ async function load() {
   data = await api("GET", path);
   if (view !== TODAY && !data.lists.some((list) => list.id === view)) view = inbox().id;
   render();
+  if (search.query) await refreshSearch();
 }
+
+function clearSearch() {
+  searchRequest++;
+  search = { query: "", items: [], loading: false, error: "" };
+  $("search-text").value = "";
+  endDrag();
+}
+
+function navigate(id) {
+  clearSearch();
+  goStarted = 0;
+  view = id;
+  render();
+}
+
+async function refreshSearch() {
+  const query = search.query;
+  const request = ++searchRequest;
+  search = { query, items: [], loading: true, error: "" };
+  render();
+  try {
+    const result = await api("GET", "/api/items?q=" + encodeURIComponent(query));
+    if (request !== searchRequest) return;
+    search.items = result.items;
+  } catch (error) {
+    if (request !== searchRequest) return;
+    search.error = error.message || "Search failed. Use Refresh to try again.";
+  }
+  if (request !== searchRequest) return;
+  search.loading = false;
+  render();
+}
+
+$("search-text").addEventListener("input", () => {
+  const query = $("search-text").value.trim();
+  if (query === search.query) return;
+  if (!query) {
+    clearSearch();
+    render();
+    return;
+  }
+  endDrag();
+  search.query = query;
+  refreshSearch();
+});
+$("search-form").addEventListener("submit", (event) => {
+  event.preventDefault();
+  if (search.query && !busy) refreshSearch();
+});
 
 // Runs one change, then reloads. Shows any error instead of throwing.
 async function act(work, success) {
@@ -288,6 +361,13 @@ async function act(work, success) {
   }
   const focusId = document.activeElement && document.activeElement.id;
   busy = true;
+  if (search.query) {
+    searchRequest++;
+    search.items = [];
+    search.loading = true;
+    search.error = "";
+    render();
+  }
   $("workspace").disabled = true;
   $("content").setAttribute("aria-busy", "true");
   show(work ? "Saving..." : "Refreshing...", false);
@@ -311,6 +391,12 @@ async function act(work, success) {
       }
     } else {
       needsRefresh = true;
+    }
+    if (search.query && search.loading) {
+      searchRequest++;
+      search.loading = false;
+      search.error = "Could not refresh search: " + message;
+      render();
     }
     show(message, true);
     return false;
@@ -447,6 +533,7 @@ async function saveOrder(path, changes, message) {
 }
 
 function moveTask(id, listId, sectionId, beforeId = null) {
+  if (search.query) return;
   const item = data.items.find((item) => item.id === id);
   if (!item || !listById(listId) || (sectionId && sectionById(sectionId)?.list_id !== listId)) {
     show("That task or destination is no longer available. Refresh and try again.", true);
@@ -549,6 +636,40 @@ function insertion(event, node, records, targetId) {
 document.addEventListener("keydown", (event) => {
   if (event.key === "Escape") endDrag();
 });
+function shortcut(event) {
+  const target = event.target;
+  if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey ||
+      (event.shiftKey && event.key !== "?") || event.isComposing || event.keyCode === 229 ||
+      event.repeat || busy || document.querySelector("dialog[open]") ||
+      target?.closest("input, textarea, select, [contenteditable]:not([contenteditable='false']), [role='textbox']")) {
+    goStarted = 0;
+    return;
+  }
+  const go = goStarted && Date.now() - goStarted < 1000;
+  goStarted = 0;
+  if (go && (event.key === "i" || event.key === "t")) {
+    const id = event.key === "i" ? inbox()?.id : TODAY;
+    if (!id) return;
+    event.preventDefault();
+    navigate(id);
+    $("nav-" + id)?.focus();
+  } else if (event.key === "g") {
+    event.preventDefault();
+    goStarted = Date.now();
+  } else if (event.key === "n" || event.key === "/") {
+    event.preventDefault();
+    const input = $(event.key === "n" ? "capture-text" : "search-text");
+    input.focus();
+  } else if (event.key === "?") {
+    event.preventDefault();
+    $("shortcut-help").showModal();
+  }
+}
+document.addEventListener("keydown", shortcut);
+document.addEventListener("pointerdown", () => { goStarted = 0; });
+document.addEventListener("compositionstart", () => { goStarted = 0; });
+$("shortcuts").addEventListener("click", () => $("shortcut-help").showModal());
+$("close-shortcuts").addEventListener("click", () => $("shortcut-help").close());
 document.addEventListener("dragover", (event) => {
   if (!event.defaultPrevented) clearDropMarks();
 });
@@ -576,12 +697,12 @@ function renderNav() {
       [el("span", { className: "nav-icon", textContent: id === TODAY ? "☀" : id === inbox()?.id ? "⌂" : "#" }),
        el("span", { className: "nav-name", textContent: name }),
        el("span", { className: "count", textContent: count || "" })]);
-    if (view === id) button.setAttribute("aria-current", "page");
-    button.addEventListener("click", () => { view = id; render(); });
-    const row = el("li", { className: "nav-row" + (view === id ? " active" : "") }, [button]);
+    if (!search.query && view === id) button.setAttribute("aria-current", "page");
+    button.addEventListener("click", () => navigate(id));
+    const row = el("li", { className: "nav-row" + (!search.query && view === id ? " active" : "") }, [button]);
     if (id !== TODAY) {
       dropTarget(row, (event, drag) => {
-        if (drag.kind === "task") return { save: () => moveTask(drag.id, id, null) };
+        if (drag.kind === "task") return !search.query ? { save: () => moveTask(drag.id, id, null) } : null;
         if (!custom || drag.id === id) return null;
         const lists = customLists().filter((list) => list.id !== drag.id);
         const place = insertion(event, row, lists, id);
@@ -610,7 +731,7 @@ function renderNav() {
 function renderMain() {
   const content = $("content");
   content.replaceChildren();
-  const list = view === TODAY ? null : listById(view);
+  const list = search.query || view === TODAY ? null : listById(view);
   const isInbox = list && inbox() && list.id === inbox().id;
 
   $("view-title").textContent = view === TODAY ? "Today" : list ? list.name : "";
@@ -620,6 +741,24 @@ function renderMain() {
   $("list-menu").open = false;
   $("new-item").hidden = !list;
   $("new-section").hidden = !list;
+  $("completed-control").hidden = Boolean(search.query);
+  if (search.query) {
+    $("view-title").textContent = "Search";
+    $("view-summary").textContent = "Titles and notes across all lists · Open and completed in the last 30 days";
+    $("order-hint").textContent = "Server order. Open a list to arrange tasks. Clear search to return.";
+    content.setAttribute("aria-busy", String(search.loading));
+    if (search.loading || search.error || !search.items.length) {
+      content.append(el("p", {
+        textContent: search.loading ? "Searching..." : search.error || "No matching tasks.",
+        role: search.error ? "alert" : "status",
+        className: search.error ? "error" : "hint",
+      }));
+    } else {
+      content.append(itemList(search.items, null));
+    }
+    return;
+  }
+  content.setAttribute("aria-busy", "false");
   const openCount = view === TODAY ? Object.values(todayItems()).flat().filter((i) => !i.completed_at).length :
     data.items.filter((i) => i.list_id === view && !i.completed_at).length;
   $("view-summary").textContent = openCount + (openCount === 1 ? " task" : " tasks") + " to focus on";
@@ -795,6 +934,7 @@ $("editor").addEventListener("close", () => {
 $("edit-form").addEventListener("submit", async (event) => {
   event.preventDefault();
   const item = editing;
+  const arrange = !search.query;
   const title = $("edit-title").value.trim();
   if (!item || !title) return;
   const patch = {
@@ -810,7 +950,7 @@ $("edit-form").addEventListener("submit", async (event) => {
   if ($("edit-remind").value !== toLocalInput(item.remind_at)) patch.remind_at = fromLocalInput($("edit-remind").value);
   if (await act(async () => {
     await api("PATCH", "/api/items/" + item.id, patch);
-    if (patch.list_id !== item.list_id || patch.section_id !== item.section_id) {
+    if (arrange && (patch.list_id !== item.list_id || patch.section_id !== item.section_id)) {
       const moved = { ...item, ...patch };
       const changes = orderChanges(taskGroup(item, patch.list_id, patch.section_id), moved, null);
       for (const change of changes) await api("PATCH", "/api/items/" + change.id, change.patch);
@@ -845,8 +985,7 @@ $("new-list").addEventListener("submit", async (event) => {
   }, "Created list " + name);
   if (ok) {
     $("new-list-name").value = "";
-    view = created.id;
-    render();
+    navigate(created.id);
   }
 });
 

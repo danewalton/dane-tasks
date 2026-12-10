@@ -108,10 +108,12 @@ The browser has a warm sidebar, red accents, and simple task rows, with light an
 - Without dragging, open a task or list's **options** (`...`) and use **Move up** / **Move down**. Use **Move to list / section** for another destination. These controls also work with a keyboard or touch.
 - Order is saved on the server and survives a reload. New tasks follow manually arranged tasks. Completed tasks stay after open tasks; moving a task does not change whether it is done. Today stays sorted by date.
 - Task options also include edit, snooze, and delete. Use the checkbox to complete or reopen a task, and **Show completed** to see tasks completed in the last 30 days.
+- **Search all tasks** searches the server across all lists, matching one trimmed literal substring in titles or notes (ASCII case-insensitive). Results always include matching tasks completed in the last 30 days, even with **Show completed** off. Results keep server order; edit or move them through task options, or clear search/open a list to return to normal ordering controls. Request failures are shown as errors, not empty results.
+- Keyboard shortcuts: `n` focuses quick add, `/` focuses search, `g` then `i` opens Inbox, `g` then `t` opens Today, and `?` shows help. Finish `g` sequences within one second. Shortcuts pause while typing, during saves, and in dialogs; modified, repeated, and IME key events are ignored (Shift+`?` opens help). **Shortcuts** also opens help without a keyboard.
 
 Ordering saves one change at a time. If a save fails, the page reports it and reloads the saved state; some earlier changes may already have been saved. If reloading also fails, use **Refresh** before editing again.
 
-Browser ordering tests run with `node --test server/crates/api/tests/app-ui.test.cjs` from the repository root; no Node packages are required.
+Browser UI tests run with `node --test server/crates/api/tests/app-ui.test.cjs` from the repository root; no Node packages are required.
 
 ## Capture with an Apple Shortcut
 
