@@ -121,9 +121,8 @@ async fn capture(context: &Context, text: &str, out: &mut impl Write) -> anyhow:
         },
     };
     let view = view(context, &state);
-    for item in &response.items {
-        view.write_item(out, "Added ", item, Place::Show)?;
-    }
+    writeln!(out, "Added")?;
+    view.write_items(out, &response.items, Place::Show)?;
     if let Some(warning) = &response.warning {
         writeln!(out, "Warning: {warning}")?;
     }
@@ -179,7 +178,7 @@ async fn done(context: &Context, input: &str, out: &mut impl Write) -> anyhow::R
     let state = context.client.state().await?;
     let item = find_open(&state, input)?;
     let item = context.client.complete_item(&item.id).await?;
-    view(context, &state).write_item(out, "Done ", &item, Place::Show)?;
+    view(context, &state).write_item(out, "Done", &item, Place::Show)?;
     Ok(())
 }
 
@@ -195,7 +194,7 @@ async fn snooze(
         .to_request(context.now, context.config.timezone)
         .context("cannot work out the snooze time")?;
     let item = context.client.snooze_item(&item.id, &request).await?;
-    view(context, &state).write_item(out, "Snoozed ", &item, Place::Show)?;
+    view(context, &state).write_item(out, "Snoozed", &item, Place::Show)?;
     Ok(())
 }
 
@@ -230,6 +229,19 @@ mod tests {
 
     // 10:00 in Los Angeles.
     const NOW: &str = "2026-12-10T18:00:00Z";
+
+    fn item_row<'a>(text: &'a str, id: &str) -> Vec<&'a str> {
+        text.lines()
+            .filter(|line| line.starts_with("| "))
+            .map(|line| {
+                line.trim_matches('|')
+                    .split('|')
+                    .map(str::trim)
+                    .collect::<Vec<_>>()
+            })
+            .find(|cells| cells.first() == Some(&id))
+            .unwrap_or_else(|| panic!("no row for {id} in:\n{text}"))
+    }
 
     /// The real API server on a random local port, plus a stand-in for `POST /api/capture`.
     ///
@@ -446,7 +458,9 @@ mod tests {
             .await;
 
         let text = run_ok(&context, Command::Ls { list: Vec::new() }).await;
-        assert_eq!(text, "Inbox      2\nGroceries  1\n");
+        assert!(text.contains("| List"), "{text}");
+        assert!(text.contains("| Inbox     | 2"), "{text}");
+        assert!(text.contains("| Groceries | 1"), "{text}");
 
         let text = run_ok(
             &context,
@@ -455,32 +469,45 @@ mod tests {
             },
         )
         .await;
+        assert!(text.starts_with("Groceries (1 open)\nDairy\n"), "{text}");
         assert_eq!(
-            text,
-            format!(
-                "Groceries (1 open)\n  Dairy\n    {}  Milk  due today 14:00\n",
-                short(&milk)
-            )
+            item_row(&text, &short(&milk)),
+            [short(&milk).as_str(), "Milk", "today 14:00", "-"]
         );
 
         let text = run_ok(&context, Command::Inbox).await;
+        assert!(text.starts_with("Inbox (2 open)\n"), "{text}");
         assert_eq!(
-            text,
-            format!(
-                "Inbox (2 open)\n  {}  Pay rent  due yesterday 09:00\n  {}  Someday\n",
-                short(&rent),
-                short(&later)
-            )
+            item_row(&text, &short(&rent)),
+            [short(&rent).as_str(), "Pay rent", "yesterday 09:00", "-"]
+        );
+        assert_eq!(
+            item_row(&text, &short(&later)),
+            [short(&later).as_str(), "Someday", "-", "-"]
         );
 
         let text = run_ok(&context, Command::Today).await;
+        assert!(text.starts_with("Overdue\n"), "{text}");
+        assert!(text.contains("\nToday\n"), "{text}");
         assert_eq!(
-            text,
-            format!(
-                "Overdue\n  {}  Pay rent  [Inbox]  due yesterday 09:00\nToday\n  {}  Milk  [Groceries / Dairy]  due today 14:00\n",
-                short(&rent),
-                short(&milk)
-            )
+            item_row(&text, &short(&rent)),
+            [
+                short(&rent).as_str(),
+                "Pay rent",
+                "yesterday 09:00",
+                "-",
+                "Inbox"
+            ]
+        );
+        assert_eq!(
+            item_row(&text, &short(&milk)),
+            [
+                short(&milk).as_str(),
+                "Milk",
+                "today 14:00",
+                "-",
+                "Groceries / Dairy"
+            ]
         );
 
         let error = run(
@@ -502,11 +529,17 @@ mod tests {
             },
         )
         .await;
-        assert!(
-            text.starts_with(&format!("Snoozed {}  Milk", short(&milk))),
-            "{text}"
+        assert!(text.starts_with("Snoozed\n"), "{text}");
+        assert_eq!(
+            item_row(&text, &short(&milk)),
+            [
+                short(&milk).as_str(),
+                "Milk",
+                "today 14:00",
+                "tomorrow 09:00",
+                "Groceries / Dairy"
+            ]
         );
-        assert!(text.contains("remind tomorrow 09:00"), "{text}");
         let snoozed = server
             .remote
             .state()
@@ -530,10 +563,8 @@ mod tests {
         .await;
 
         let text = run_ok(&context, Command::Done { id: short(&rent) }).await;
-        assert!(
-            text.starts_with(&format!("Done {}  Pay rent", short(&rent))),
-            "{text}"
-        );
+        assert!(text.starts_with("Done\n"), "{text}");
+        assert_eq!(item_row(&text, &short(&rent))[1], "Pay rent");
         let state = server.remote.state().await;
         let rent_now = state
             .items
@@ -572,13 +603,12 @@ mod tests {
             .next()
             .expect("one item captured");
         assert_eq!(item.title, "today buy milk");
+        assert!(text.starts_with("Added\n"), "{text}");
         assert_eq!(
-            text,
-            format!(
-                "Added {}  today buy milk  [Inbox]\nWarning: LLM unavailable\n",
-                short(&item)
-            )
+            item_row(&text, &short(&item)),
+            [short(&item).as_str(), "today buy milk", "-", "-", "Inbox"]
         );
+        assert!(text.ends_with("Warning: LLM unavailable\n"), "{text}");
 
         let text = run_ok(&context, Command::Undo).await;
         assert_eq!(text, format!("Deleted {}  today buy milk\n", short(&item)));

@@ -6,12 +6,13 @@ use std::io::{self, Write};
 
 use chrono::{DateTime, Datelike as _, NaiveDate, TimeDelta, Utc};
 use chrono_tz::Tz;
+use comfy_table::{ColumnConstraint, ContentArrangement, Table, Width, presets::ASCII_FULL};
 
 use dane_tasks_shared::{Item, List, Priority, Section, StateResponse, Timestamp};
 
 use crate::short_id::ShortId;
 
-/// Whether an item line ends with its list and section.
+/// Whether item tables include a list and section column.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Place {
     Show,
@@ -35,41 +36,69 @@ impl<'a> View<'a> {
         }
     }
 
-    /// Writes one item line after `prefix`, for example:
-    ///
-    /// ```text
-    /// 7xwb4n  !! Call dentist  [Personal / Calls]  due tomorrow 14:00  remind tomorrow 13:45
-    /// ```
+    /// Writes an action heading and the returned item.
     pub(crate) fn write_item(
         &self,
         out: &mut impl Write,
-        prefix: &str,
+        heading: &str,
         item: &Item,
         place: Place,
     ) -> io::Result<()> {
-        write!(out, "{prefix}{}  ", ShortId::new(item.id.as_str()))?;
-        if item.priority > Priority::NONE {
-            let marks = u8::from(item.priority).into();
-            write!(out, "{} ", "!".repeat(marks))?;
-        }
-        write!(out, "{}", item.title)?;
+        writeln!(out, "{heading}")?;
+        self.write_items(out, [item], place)
+    }
 
-        if place == Place::Show
-            && let Some(list) = self.list(item)
-        {
-            write!(out, "  [{}", list.name)?;
-            if let Some(section) = self.section(item) {
-                write!(out, " / {}", section.name)?;
+    /// Writes all items in one table, including an explicit value for missing times.
+    pub(crate) fn write_items<'b>(
+        &self,
+        out: &mut impl Write,
+        items: impl IntoIterator<Item = &'b Item>,
+        place: Place,
+    ) -> io::Result<()> {
+        writeln!(out, "{}", self.item_table(items, place))
+    }
+
+    fn item_table<'b>(&self, items: impl IntoIterator<Item = &'b Item>, place: Place) -> Table {
+        let mut headers = vec!["ID", "Title", "Due", "Reminder"];
+        if place == Place::Show {
+            headers.push("List / Section");
+        }
+        let mut table = table(&headers);
+        // Keep the displayed ID on one line so it can be copied into another command.
+        if let Some(column) = table.column_mut(0) {
+            column.set_constraint(ColumnConstraint::LowerBoundary(Width::Fixed(8)));
+        }
+        for item in items {
+            let title = if item.priority > Priority::NONE {
+                format!(
+                    "{} {}",
+                    "!".repeat(usize::from(u8::from(item.priority))),
+                    item.title
+                )
+            } else {
+                item.title.clone()
+            };
+            let mut cells = vec![
+                ShortId::new(item.id.as_str()).to_string(),
+                title,
+                item.due_at
+                    .map_or_else(|| "-".to_owned(), |at| self.local_time(at)),
+                item.remind_at
+                    .map_or_else(|| "-".to_owned(), |at| self.local_time(at)),
+            ];
+            if place == Place::Show {
+                let mut name = self
+                    .list(item)
+                    .map_or_else(|| "-".to_owned(), |list| list.name.clone());
+                if let Some(section) = self.section(item) {
+                    name.push_str(" / ");
+                    name.push_str(&section.name);
+                }
+                cells.push(name);
             }
-            write!(out, "]")?;
+            table.add_row(cells);
         }
-        if let Some(due_at) = item.due_at {
-            write!(out, "  due {}", self.local_time(due_at))?;
-        }
-        if let Some(remind_at) = item.remind_at {
-            write!(out, "  remind {}", self.local_time(remind_at))?;
-        }
-        writeln!(out)
+        table
     }
 
     /// Writes open items that are overdue or due today, earliest first.
@@ -101,31 +130,22 @@ impl<'a> View<'a> {
             }
             group.sort_by_key(|(when, item)| (*when, item.sort_order));
             writeln!(out, "{heading}")?;
-            for (_, item) in group {
-                self.write_item(out, "  ", item, Place::Show)?;
-            }
+            self.write_items(out, group.into_iter().map(|(_, item)| item), Place::Show)?;
         }
         Ok(())
     }
 
     /// Writes every list with its number of open items.
     pub(crate) fn write_lists(&self, out: &mut impl Write) -> io::Result<()> {
-        let width = self
-            .state
-            .lists
-            .iter()
-            .map(|list| list.name.chars().count())
-            .max()
-            .unwrap_or(0);
-
+        let mut table = table(&["List", "Open"]);
         for list in self.sorted_lists() {
             let open = self
                 .open_items()
                 .filter(|item| item.list_id == list.id)
                 .count();
-            writeln!(out, "{:<width$}  {open}", list.name)?;
+            table.add_row([list.name.clone(), open.to_string()]);
         }
-        Ok(())
+        writeln!(out, "{table}")
     }
 
     /// Writes the open items of one list: items without a section first, then each section.
@@ -149,8 +169,8 @@ impl<'a> View<'a> {
                 .filter(|item| item.list_id == list.id && item.section_id.is_some())
                 .count();
         writeln!(out, "{} ({open} open)", list.name)?;
-        for item in loose {
-            self.write_item(out, "  ", item, Place::Hide)?;
+        if !loose.is_empty() {
+            self.write_items(out, loose, Place::Hide)?;
         }
 
         let mut sections: Vec<&Section> = self
@@ -161,9 +181,10 @@ impl<'a> View<'a> {
             .collect();
         sections.sort_by_key(|section| (section.sort_order, section.created_at));
         for section in sections {
-            writeln!(out, "  {}", section.name)?;
-            for item in items_in(Some(section)) {
-                self.write_item(out, "    ", item, Place::Hide)?;
+            writeln!(out, "{}", section.name)?;
+            let items = items_in(Some(section));
+            if !items.is_empty() {
+                self.write_items(out, items, Place::Hide)?;
             }
         }
         Ok(())
@@ -228,6 +249,15 @@ impl<'a> View<'a> {
             format!("{} {clock}", local.format("%a %b %-d %Y"))
         }
     }
+}
+
+fn table(headers: &[&str]) -> Table {
+    let mut table = Table::new();
+    table
+        .load_preset(ASCII_FULL)
+        .set_content_arrangement(ContentArrangement::Dynamic)
+        .set_header(headers);
+    table
 }
 
 #[cfg(test)]
@@ -331,17 +361,28 @@ mod tests {
         String::from_utf8(out).expect("output is UTF-8")
     }
 
+    fn rows(text: &str) -> Vec<Vec<&str>> {
+        text.lines()
+            .filter(|line| line.starts_with("| "))
+            .map(|line| line.trim_matches('|').split('|').map(str::trim).collect())
+            .collect()
+    }
+
     #[test]
     fn today_groups_by_local_day_and_skips_completed() {
         let text = render(|view, out| view.write_today(out));
         assert_eq!(
-            text,
-            "Overdue\n\
-             \x20 tax000  !!! Taxes  [Inbox]  due yesterday 09:00\n\
-             Today\n\
-             \x20 remind  Dentist  [Inbox]  remind today 14:00\n\
-             \x20 late00  Late call  [Inbox]  due today 23:30\n"
+            rows(&text),
+            [
+                ["ID", "Title", "Due", "Reminder", "List / Section"],
+                ["tax000", "!!! Taxes", "yesterday 09:00", "-", "Inbox"],
+                ["ID", "Title", "Due", "Reminder", "List / Section"],
+                ["remind", "Dentist", "-", "today 14:00", "Inbox"],
+                ["late00", "Late call", "today 23:30", "-", "Inbox"],
+            ]
         );
+        assert!(text.starts_with("Overdue\n"), "{text}");
+        assert!(text.contains("\nToday\n"), "{text}");
     }
 
     #[test]
@@ -359,7 +400,16 @@ mod tests {
     #[test]
     fn lists_show_open_counts_in_order() {
         let text = render(|view, out| view.write_lists(out));
-        assert_eq!(text, "Inbox      4\nGroceries  1\n");
+        assert_eq!(
+            text,
+            "+-----------+------+\n\
+             | List      | Open |\n\
+             +==================+\n\
+             | Inbox     | 4    |\n\
+             |-----------+------|\n\
+             | Groceries | 1    |\n\
+             +-----------+------+\n"
+        );
     }
 
     #[test]
@@ -368,13 +418,27 @@ mod tests {
             let groceries = view.find_list("GROCERIES").expect("found ignoring case");
             view.write_list(out, groceries)
         });
-        assert_eq!(text, "Groceries (1 open)\n  Dairy\n    milk00  Milk\n");
+        assert!(text.starts_with("Groceries (1 open)\nDairy\n"), "{text}");
+        assert_eq!(
+            rows(&text),
+            [
+                ["ID", "Title", "Due", "Reminder"],
+                ["milk00", "Milk", "-", "-"]
+            ]
+        );
 
         let text = render(|view, out| {
             let milk = &view.state.items[0];
-            view.write_item(out, "", milk, Place::Show)
+            view.write_item(out, "Added", milk, Place::Show)
         });
-        assert_eq!(text, "milk00  Milk  [Groceries / Dairy]\n");
+        assert!(text.starts_with("Added\n"), "{text}");
+        assert_eq!(
+            rows(&text),
+            [
+                ["ID", "Title", "Due", "Reminder", "List / Section"],
+                ["milk00", "Milk", "-", "-", "Groceries / Dairy"]
+            ]
+        );
     }
 
     #[test]
@@ -385,11 +449,58 @@ mod tests {
                 remind_at: Some(at("2026-12-15T17:00:00Z")),
                 ..item("x", "Far")
             };
-            view.write_item(out, "", &item, Place::Hide)
+            view.write_item(out, "Added", &item, Place::Hide)
         });
         assert_eq!(
-            text,
-            "x  Far  due Thu Jan 7 2027 14:00  remind Tue Dec 15 09:00\n"
+            rows(&text),
+            [
+                ["ID", "Title", "Due", "Reminder"],
+                ["x", "Far", "Thu Jan 7 2027 14:00", "Tue Dec 15 09:00"]
+            ]
         );
+    }
+
+    #[test]
+    fn narrow_tables_wrap_titles_without_losing_items_or_times() {
+        let state = state();
+        let view = View::new(
+            &state,
+            chrono_tz::America::Los_Angeles,
+            NOW.parse().expect("valid time"),
+        );
+        let title = "Averylongunbrokentitlethatmustwrapwithouttruncation";
+        let item = Item {
+            due_at: Some(at("2026-12-10T22:00:00Z")),
+            ..item("01JF3Q8Z9KLONG0000000000AA", title)
+        };
+        for width in [40, 60, 100] {
+            let mut table = view.item_table([&item], Place::Show);
+            table.set_width(width);
+            let text = table.to_string();
+            assert!(
+                text.lines().all(|line| line.len() <= usize::from(width)),
+                "{text}"
+            );
+            let rows = rows(&text);
+            let item_start = rows
+                .iter()
+                .position(|row| row[0] == "long00")
+                .expect("ID fits on one line");
+            let wrapped_title: String = rows.iter().skip(item_start).map(|row| row[1]).collect();
+            assert_eq!(wrapped_title, title, "{text}");
+            let due: String = rows.iter().skip(item_start).map(|row| row[2]).collect();
+            assert_eq!(due.replace(' ', ""), "today14:00", "{text}");
+        }
+    }
+
+    #[test]
+    fn table_keeps_unicode_and_multiline_titles_in_the_title_column() {
+        let text = render(|view, out| {
+            let item = item("x", "Buy 牛奶 🥛\nand bread");
+            view.write_items(out, [&item], Place::Show)
+        });
+        let rows = rows(&text);
+        assert_eq!(rows[1], ["x", "Buy 牛奶 🥛", "-", "-", "Inbox"]);
+        assert_eq!(rows[2], ["", "and bread", "", "", ""]);
     }
 }
