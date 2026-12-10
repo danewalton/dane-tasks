@@ -110,6 +110,9 @@ All `/api/*` routes require `Authorization: Bearer <API_TOKEN>` (except webhook 
 ### Browser App
 
 - `GET /app` → `200` static HTML page for viewing and managing tasks: capture, Inbox/Today/list views, complete, snooze, edit, move, and delete items, and create, rename, and delete lists and sections. Like `/quick-add`, it is unauthenticated, holds no secrets, uses the same `localStorage` token, and only calls the `/api/*` routes above. Loading it never changes data.
+- List views use saved `sort_order` within each section, with open tasks before completed tasks. Today stays sorted by due time (or reminder time when no due time is set). Equal ranks use creation time, then id. Reordering assigns negative ranks so newly created tasks, whose default rank is zero, follow manually arranged tasks.
+- Browser drag-and-drop and non-drag move controls use the existing item/list PATCH endpoints. Tasks can move between sections or onto sidebar lists; sidebar drops explicitly clear `section_id`. Neither moving nor reordering changes completion, due times, or reminders. Custom lists can be reordered; Inbox and Today remain pinned in browser navigation. There are no additional workflow statuses or board columns.
+- Multi-object order saves send changed fields in sequential PATCH requests, not one transaction. The browser prevents overlapping edits while saving and reloads state after success or failure. A failure can leave earlier PATCH requests saved; the page reports this rather than claiming rollback. If state cannot be reloaded, writes stay blocked until a successful refresh.
 
 ### Full State Snapshot (iOS Launch / Refresh)
 

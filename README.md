@@ -101,6 +101,18 @@ Keep this file private. `DANE_TASKS_URL`, `DANE_TASKS_TOKEN`, and `DANE_TASKS_TZ
 
 Open `https://<your-server>/app` to see and manage tasks in a browser. It asks for the API token once and keeps it in that browser. Use **Forget token** to remove it. `/quick-add` is a smaller page that only captures text.
 
+The browser has a warm sidebar, red accents, and simple task rows, with light and dark themes that follow your device. Inbox and Today stay at the top; your other lists appear under **My lists**.
+
+- Drag a task's handle to change its position, move it between sections, or drop it onto a sidebar list. A sidebar drop moves it to that list without a section. Empty sections and **No section** also accept tasks.
+- Drag a custom list's handle to reorder **My lists**. Inbox and Today stay pinned.
+- Without dragging, open a task or list's **options** (`...`) and use **Move up** / **Move down**. Use **Move to list / section** for another destination. These controls also work with a keyboard or touch.
+- Order is saved on the server and survives a reload. New tasks follow manually arranged tasks. Completed tasks stay after open tasks; moving a task does not change whether it is done. Today stays sorted by date.
+- Task options also include edit, snooze, and delete. Use the checkbox to complete or reopen a task, and **Show completed** to see tasks completed in the last 30 days.
+
+Ordering saves one change at a time. If a save fails, the page reports it and reloads the saved state; some earlier changes may already have been saved. If reloading also fails, use **Refresh** before editing again.
+
+Browser ordering tests run with `node --test server/crates/api/tests/app-ui.test.cjs` from the repository root; no Node packages are required.
+
 ## Where to start
 
 1. Read [docs/architecture.md](./docs/architecture.md) for the shared schema and API contract.

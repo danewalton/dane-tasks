@@ -8,117 +8,173 @@
 <style>
 :root {
   color-scheme: light dark;
-  --bg: #f6f6f7; --panel: #fff; --text: #1d1d1f; --muted: #6e6e73; --line: #d9d9de;
-  --accent: #0a66d6; --danger: #c62828; --warn: #b26a00; --hover: #eef0f4;
+  --bg: #fff; --sidebar: #faf8f6; --panel: #fff; --text: #292623; --muted: #746e68;
+  --line: #ece8e4; --accent: #b83c30; --selected: #fcece8; --danger: #b72b24;
+  --warn: #96620d; --hover: #f3f0ed; --shadow: 0 8px 32px #29262318;
 }
 @media (prefers-color-scheme: dark) {
   :root {
-    --bg: #161618; --panel: #1f1f22; --text: #ececf0; --muted: #9a9aa2; --line: #33333a;
-    --accent: #4d9bff; --danger: #ff6b6b; --warn: #f0a040; --hover: #2a2a30;
+    --bg: #202020; --sidebar: #262422; --panel: #292725; --text: #eeeae6; --muted: #b0a8a0;
+    --line: #3c3834; --accent: #ff9a89; --selected: #482e29; --danger: #ff9a89;
+    --warn: #e8ba72; --hover: #33302d; --shadow: 0 8px 32px #0005;
   }
 }
 * { box-sizing: border-box; }
-body { margin: 0; font: 15px/1.4 -apple-system, system-ui, sans-serif; background: var(--bg); color: var(--text); }
+body { margin: 0; font: 14px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; background: var(--bg); color: var(--text); }
+[hidden] { display: none !important; }
+#workspace { border: 0; margin: 0; padding: 0; min-inline-size: 0; }
 button, input, select, textarea { font: inherit; color: inherit; }
-button { cursor: pointer; border: 1px solid var(--line); background: var(--panel); border-radius: 6px; padding: 4px 10px; }
+button, summary { cursor: pointer; }
+button { border: 1px solid var(--line); background: var(--panel); border-radius: 7px; padding: 6px 10px; min-height: 34px; }
 button:hover { background: var(--hover); }
-button.link { border: none; background: none; color: var(--accent); padding: 2px 6px; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+button:disabled { cursor: wait; opacity: .55; }
+button.primary { background: var(--accent); color: var(--bg); border-color: var(--accent); font-weight: 600; }
+button.link { border: none; background: none; color: var(--accent); }
 button.danger { color: var(--danger); }
-input[type=text], input[type=datetime-local], select, textarea {
-  border: 1px solid var(--line); background: var(--panel); border-radius: 6px; padding: 6px 8px;
+input[type=text], input[type=datetime-local], select, textarea, input[type=password] {
+  border: 1px solid var(--line); background: var(--panel); border-radius: 7px; padding: 9px 10px; min-width: 0; width: 100%;
 }
-header { display: flex; gap: 12px; align-items: center; padding: 10px 16px; border-bottom: 1px solid var(--line); background: var(--panel); }
-header h1 { font-size: 17px; margin: 0; white-space: nowrap; }
-#capture { flex: 1; display: flex; gap: 8px; }
-#capture input { flex: 1; }
-#layout { display: flex; min-height: calc(100vh - 56px); }
-nav { width: 230px; flex-shrink: 0; padding: 12px; border-right: 1px solid var(--line); }
-nav ul { list-style: none; margin: 0 0 12px; padding: 0; }
-nav li button { width: 100%; display: flex; justify-content: space-between; border: none; background: none; text-align: left; padding: 6px 8px; }
-nav li button.active { background: var(--hover); font-weight: 600; }
-nav .count { color: var(--muted); }
-nav form { display: flex; gap: 6px; }
-nav form input { flex: 1; min-width: 0; }
-main { flex: 1; padding: 16px 24px; max-width: 900px; }
-.title-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-.title-row h2 { margin: 0; margin-right: auto; }
-.toolbar { display: flex; gap: 8px; align-items: center; margin: 12px 0; flex-wrap: wrap; }
-.toolbar form { display: flex; gap: 6px; flex: 1; min-width: 240px; }
-.toolbar form input { flex: 1; min-width: 0; }
-h3 { font-size: 14px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); margin: 20px 0 6px; display: flex; align-items: center; gap: 4px; }
-h3 span { margin-right: auto; }
-ul.items { list-style: none; margin: 0; padding: 0; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; }
-ul.items:empty::before { content: "Nothing here."; display: block; padding: 10px 12px; color: var(--muted); }
-.item { display: flex; gap: 10px; align-items: flex-start; padding: 8px 12px; border-top: 1px solid var(--line); }
-.item:first-child { border-top: none; }
-.item input[type=checkbox] { margin-top: 4px; width: 16px; height: 16px; }
+#layout { display: flex; min-height: 100vh; }
+nav { width: 272px; flex-shrink: 0; padding: 24px 16px; background: var(--sidebar); border-right: 1px solid var(--line); }
+.brand { display: flex; gap: 10px; align-items: center; padding: 0 8px 24px; }
+.brand-mark { display: grid; place-items: center; width: 30px; height: 30px; border-radius: 9px; background: var(--accent); color: var(--bg); font-size: 20px; font-weight: 700; }
+h1 { font-size: 16px; margin: 0; letter-spacing: -.3px; }
+#capture { display: grid; gap: 8px; margin-bottom: 24px; }
+#capture label { font-weight: 600; color: var(--accent); }
+#capture button { justify-self: start; }
+nav ul { list-style: none; margin: 0 0 20px; padding: 0; }
+.nav-row { position: relative; display: flex; align-items: center; border-radius: 7px; margin: 3px 0; }
+.nav-row.active { background: var(--selected); color: var(--accent); }
+.nav-button { flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; border: none; background: none; text-align: left; padding: 8px; }
+.nav-name { flex: 1; overflow-wrap: anywhere; }
+.nav-icon { color: var(--accent); font-size: 18px; width: 20px; text-align: center; }
+.count { color: var(--muted); font-size: 12px; }
+.sidebar-heading { color: var(--muted); font-size: 12px; font-weight: 600; margin: 20px 8px 8px; text-transform: uppercase; letter-spacing: .07em; }
+nav form#new-list { display: flex; gap: 6px; }
+.sidebar-footer { border-top: 1px solid var(--line); margin-top: 24px; padding-top: 12px; display: flex; gap: 4px; }
+main { flex: 1; min-width: 0; padding: 52px clamp(24px, 5vw, 88px); }
+.main-inner { max-width: 900px; margin: 0 auto; }
+.eyebrow { font-size: 12px; color: var(--muted); margin: 0 0 6px; }
+.title-row { display: flex; align-items: center; gap: 12px; }
+.title-row h2 { font-size: 28px; letter-spacing: -.7px; margin: 0 auto 0 0; overflow-wrap: anywhere; min-width: 0; }
+#view-summary, .hint { color: var(--muted); font-size: 12px; }
+#view-summary { margin: 6px 0 22px; }
+.toolbar { display: flex; gap: 12px; align-items: center; margin: 20px 0; flex-wrap: wrap; }
+.toolbar label { font-size: 12px; color: var(--muted); margin-left: auto; }
+#new-item { display: flex; gap: 8px; border: 1px solid var(--line); border-radius: 9px; padding: 8px; margin: 24px 0; }
+#new-item input { flex: 1; border: none; background: none; }
+h3 { font-size: 14px; margin: 28px 0 4px; padding-bottom: 8px; border-bottom: 1px solid var(--line); display: flex; align-items: center; gap: 8px; }
+h3 span { margin-right: auto; overflow-wrap: anywhere; }
+ul.items { list-style: none; margin: 0; padding: 0; min-height: 52px; border-radius: 6px; }
+ul.items:empty::before { content: "No tasks here. Enjoy the breathing room."; display: block; padding: 16px 8px; color: var(--muted); font-size: 13px; }
+.item { position: relative; display: flex; gap: 12px; align-items: flex-start; padding: 16px 4px; border-bottom: 1px solid var(--line); }
+.item input[type=checkbox] { appearance: none; flex-shrink: 0; margin: 3px 0 0; width: 19px; height: 19px; border: 1px solid var(--muted); border-radius: 50%; cursor: pointer; }
+.item input[type=checkbox]:checked { background: var(--accent); border-color: var(--accent); }
+.item input[type=checkbox]:checked::after { content: ""; display: block; width: 5px; height: 9px; border: solid var(--bg); border-width: 0 2px 2px 0; transform: rotate(45deg); margin: 2px 0 0 6px; }
 .item .body { flex: 1; min-width: 0; }
 .item .name { overflow-wrap: anywhere; }
 .item.done .name { text-decoration: line-through; color: var(--muted); }
-.item .meta { font-size: 13px; color: var(--muted); display: flex; gap: 12px; flex-wrap: wrap; }
+.item .meta { font-size: 12px; color: var(--muted); display: flex; gap: 10px; flex-wrap: wrap; margin-top: 4px; }
 .item .meta .late { color: var(--danger); }
-.item .notes { font-size: 13px; color: var(--muted); white-space: pre-wrap; overflow-wrap: anywhere; }
+.item .notes { font-size: 12px; color: var(--muted); white-space: pre-wrap; overflow-wrap: anywhere; margin-top: 4px; }
 .item .prio { color: var(--warn); font-weight: 700; margin-right: 4px; }
-.item .actions { display: flex; gap: 2px; flex-shrink: 0; }
-#status { min-height: 1.4em; margin: 0 0 8px; white-space: pre-wrap; }
-#status.error { color: var(--danger); }
-dialog { border: 1px solid var(--line); border-radius: 10px; background: var(--panel); color: var(--text); width: min(520px, 95vw); }
-dialog form { display: grid; gap: 10px; }
+.menu { position: relative; flex-shrink: 0; }
+.menu summary { list-style: none; border-radius: 6px; padding: 5px 8px; min-height: 34px; color: var(--muted); }
+.menu summary::-webkit-details-marker { display: none; }
+.menu summary:hover, .menu[open] summary { background: var(--hover); color: var(--text); }
+.menu .actions { position: absolute; right: 0; top: 100%; z-index: 3; min-width: 170px; padding: 6px; border: 1px solid var(--line); border-radius: 9px; background: var(--panel); box-shadow: var(--shadow); display: grid; gap: 2px; }
+.menu .actions button { text-align: left; white-space: nowrap; }
+.drag-handle { cursor: grab; padding: 3px; min-width: 24px; min-height: 30px; border: none; background: none; color: var(--muted); font-size: 18px; touch-action: auto; }
+.drag-handle:active { cursor: grabbing; }
+.drop-target { background: var(--selected); outline: 2px dashed var(--accent); outline-offset: -2px; }
+.insert-before::before, .insert-after::after { content: ""; position: absolute; left: 0; right: 0; height: 3px; background: var(--accent); z-index: 2; border-radius: 2px; }
+.insert-before::before { top: 0; }
+.insert-after::after { bottom: 0; }
+.dragging { opacity: .4; }
+#status, #edit-status { min-height: 1.5em; margin: 20px 0 0; white-space: pre-wrap; color: var(--muted); overflow-wrap: anywhere; }
+#status.error, #edit-status.error { color: var(--danger); }
+#edit-status:empty { display: none; }
+dialog { border: 1px solid var(--line); border-radius: 12px; padding: 24px; background: var(--panel); color: var(--text); width: min(540px, 95vw); box-shadow: var(--shadow); }
+dialog::backdrop { background: #0005; }
+dialog h2 { font-size: 18px; margin: 0 0 4px; }
+dialog form { display: grid; gap: 14px; }
 dialog label { display: grid; gap: 4px; font-size: 13px; color: var(--muted); }
 dialog .row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
-dialog .when { display: flex; gap: 6px; }
-dialog .when input { flex: 1; }
+dialog .when { display: flex; gap: 4px; min-width: 0; }
 dialog .buttons { display: flex; justify-content: flex-end; gap: 8px; }
-@media (max-width: 700px) {
-  header { flex-wrap: wrap; }
+@media (max-width: 760px) {
   #layout { flex-direction: column; }
-  nav { width: auto; border-right: none; border-bottom: 1px solid var(--line); }
-  main { padding: 12px; }
-  .toolbar form { flex-basis: 100%; min-width: 0; }
-  .item { flex-wrap: wrap; }
-  .item .body { flex-basis: calc(100% - 40px); }
-  .item .actions { width: 100%; padding-left: 20px; }
+  nav { width: auto; padding: 16px; border-right: none; border-bottom: 1px solid var(--line); }
+  .brand { padding-bottom: 12px; }
+  #capture { grid-template-columns: 1fr auto; margin-bottom: 12px; }
+  #capture label { grid-column: 1 / -1; }
+  #views, #lists { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 10px; }
+  .nav-row { max-width: 100%; }
+  nav form#new-list { max-width: 360px; }
+  .sidebar-footer { margin-top: 12px; }
+  main { padding: 28px 16px; }
+  button, .menu summary { min-height: 42px; }
+  .drag-handle { min-width: 28px; }
+  .item { gap: 8px; }
+  .toolbar label { margin-left: 0; }
+  dialog .row { grid-template-columns: 1fr; }
+  .hint { display: block; }
 }
 </style>
 </head>
 <body>
-<header>
-  <h1>Dane Tasks</h1>
-  <form id="capture" autocomplete="off">
-    <input id="capture-text" type="text" placeholder="Type a task, e.g. call the dentist tomorrow at 9am" aria-label="Capture text">
-    <button type="submit">Add</button>
-  </form>
-  <button id="forget" class="link" type="button">Forget token</button>
-</header>
+<fieldset id="workspace">
 <div id="layout">
-  <nav>
+  <nav aria-label="Task navigation">
+    <div class="brand"><span class="brand-mark" aria-hidden="true">✓</span><h1>Dane Tasks</h1></div>
+    <form id="capture" autocomplete="off">
+      <label for="capture-text">+ Quick add</label>
+      <input id="capture-text" type="text" placeholder="Call the dentist tomorrow at 9am" aria-label="Capture text">
+      <button class="primary" type="submit">Add task</button>
+    </form>
     <ul id="views"></ul>
+    <p class="sidebar-heading">My lists</p>
+    <ul id="lists"></ul>
     <form id="new-list" autocomplete="off">
       <input id="new-list-name" type="text" placeholder="New list" aria-label="New list name">
-      <button type="submit">+</button>
+      <button type="submit" aria-label="Create list">+</button>
     </form>
+    <div class="sidebar-footer">
+      <button id="refresh" class="link" type="button">Refresh</button>
+      <button id="forget" class="link" type="button">Forget token</button>
+    </div>
   </nav>
-  <main>
-    <p id="status" role="status"></p>
+  <main><div class="main-inner">
+    <p class="eyebrow">YOUR SPACE TO FOCUS</p>
     <div class="title-row">
       <h2 id="view-title"></h2>
-      <button id="rename-list" class="link" type="button">Rename</button>
-      <button id="delete-list" class="link danger" type="button">Delete list</button>
+      <details class="menu" id="list-menu">
+        <summary aria-label="List options">•••</summary>
+        <div class="actions">
+          <button id="rename-list" class="link" type="button">Rename list</button>
+          <button id="delete-list" class="link danger" type="button">Delete list</button>
+        </div>
+      </details>
     </div>
+    <p id="view-summary"></p>
     <div class="toolbar">
-      <form id="new-item" autocomplete="off">
-        <input id="new-item-title" type="text" placeholder="New item title" aria-label="New item title">
-        <button type="submit">Add item</button>
-      </form>
-      <button id="new-section" type="button">Add section</button>
+      <button id="new-section" class="link" type="button">+ Add section</button>
       <label><input id="show-completed" type="checkbox"> Show completed (30 days)</label>
     </div>
     <div id="content"></div>
-  </main>
+    <form id="new-item" autocomplete="off">
+      <input id="new-item-title" type="text" placeholder="+ Add a task to this list" aria-label="New item title">
+      <button class="primary" type="submit">Add task</button>
+    </form>
+    <p class="hint" id="order-hint"></p>
+    <p id="status" role="status" aria-live="polite"></p>
+  </div></main>
 </div>
 
-<dialog id="editor">
+<dialog id="editor" aria-labelledby="editor-title">
   <form id="edit-form" method="dialog" autocomplete="off">
+    <h2 id="editor-title">Task details</h2>
     <label>Title <input id="edit-title" type="text" required></label>
     <label>Notes <textarea id="edit-notes" rows="3"></textarea></label>
     <div class="row">
@@ -141,12 +197,14 @@ dialog .buttons { display: flex; justify-content: flex-end; gap: 8px; }
         <option value="3">High</option>
       </select>
     </label>
+    <p id="edit-status" role="status" aria-live="polite"></p>
     <div class="buttons">
       <button id="edit-cancel" type="button">Cancel</button>
-      <button type="submit">Save</button>
+      <button class="primary" type="submit">Save</button>
     </div>
   </form>
 </dialog>
+</fieldset>
 
 <script>
 "use strict";
@@ -163,10 +221,15 @@ const statusLine = $("status");
 let data = { lists: [], sections: [], items: [] };
 let view = null;
 let editing = null;
+let busy = false;
+let needsRefresh = false;
+let dragging = null;
 
 function show(message, isError) {
   statusLine.textContent = message;
   statusLine.className = isError ? "error" : "";
+  $("edit-status").textContent = $("editor").open ? message : "";
+  $("edit-status").className = isError ? "error" : "";
 }
 
 function token() {
@@ -217,16 +280,50 @@ async function load() {
 
 // Runs one change, then reloads. Shows any error instead of throwing.
 async function act(work, success) {
-  try {
-    await work();
-    await load();
-    if (success) show(success, false);
-    return true;
-  } catch (error) {
-    show(error.message, true);
+  if (busy) return false;
+  if (needsRefresh && work) {
+    render();
+    show("Refresh the page state before making another change.", true);
     return false;
   }
+  const focusId = document.activeElement && document.activeElement.id;
+  busy = true;
+  $("workspace").disabled = true;
+  $("content").setAttribute("aria-busy", "true");
+  show(work ? "Saving..." : "Refreshing...", false);
+  try {
+    if (work) await work();
+    await load();
+    needsRefresh = false;
+    show(success || "Up to date.", false);
+    return true;
+  } catch (error) {
+    let message = error.message;
+    if (work) {
+      message = "Change not fully saved. " + message;
+      try {
+        await load();
+        needsRefresh = false;
+        message += " Showing the saved state.";
+      } catch (reloadError) {
+        needsRefresh = true;
+        message += " Could not reload: " + reloadError.message + ". Use Refresh before editing.";
+      }
+    } else {
+      needsRefresh = true;
+    }
+    show(message, true);
+    return false;
+  } finally {
+    busy = false;
+    $("workspace").disabled = false;
+    $("content").setAttribute("aria-busy", "false");
+    const target = (focusId && $(focusId)) || $("nav-" + view);
+    if (target) target.focus();
+  }
 }
+
+$("refresh").addEventListener("click", () => act(null, "Up to date."));
 
 // ---- Time helpers. The server always speaks UTC; the page shows local time. ----
 
@@ -275,15 +372,19 @@ const sectionById = (id) => data.sections.find((section) => section.id === id);
 const visible = (item) => !item.completed_at || $("show-completed").checked;
 
 function byOrder(a, b) {
-  return a.sort_order - b.sort_order || a.name.localeCompare(b.name);
+  return a.sort_order - b.sort_order || a.created_at.localeCompare(b.created_at) || a.id.localeCompare(b.id);
 }
 
-// Open items first, then by due or reminder time, then oldest first.
 function byItem(a, b) {
+  if (!a.completed_at !== !b.completed_at) return a.completed_at ? 1 : -1;
+  return byOrder(a, b);
+}
+
+function byDate(a, b) {
   if (!a.completed_at !== !b.completed_at) return a.completed_at ? 1 : -1;
   const at = a.due_at || a.remind_at || "9999";
   const bt = b.due_at || b.remind_at || "9999";
-  return at.localeCompare(bt) || a.sort_order - b.sort_order || a.created_at.localeCompare(b.created_at);
+  return at.localeCompare(bt) || byOrder(a, b);
 }
 
 // When an item is due today. Uses the due time, or the reminder time when there is no due time.
@@ -306,8 +407,151 @@ function todayItems() {
       today.push(item);
     }
   }
-  return { overdue: overdue.sort(byItem), today: today.sort(byItem) };
+  return { overdue: overdue.sort(byDate), today: today.sort(byDate) };
 }
+
+// ---- Saved ordering. Completion and reminder fields are never part of these patches. ----
+
+function customLists() {
+  return data.lists.filter((list) => list.id !== inbox().id).sort(byOrder);
+}
+
+function taskGroup(item, listId, sectionId) {
+  return data.items.filter((other) => other.list_id === listId &&
+    other.section_id === sectionId && Boolean(other.completed_at) === Boolean(item.completed_at)).sort(byItem);
+}
+
+function orderChanges(records, moving, beforeId, placement = {}) {
+  if (beforeId === moving.id) return [];
+  const next = records.filter((record) => record.id !== moving.id);
+  const index = beforeId === null ? next.length : next.findIndex((record) => record.id === beforeId);
+  if (index < 0) throw new Error("The drop target is no longer available. Refresh and try again.");
+  next.splice(index, 0, moving);
+  const moved = Object.entries(placement).some(([key, value]) => moving[key] !== value);
+  if (!moved && next.length === records.length && next.every((record, i) => record.id === records[i].id)) return [];
+  return next.flatMap((record, index) => {
+    // New tasks start at zero on every client, after the manually arranged group.
+    const sort_order = index - next.length;
+    const patch = record.id === moving.id && moved ? { ...placement } : {};
+    if (record.sort_order !== sort_order) patch.sort_order = sort_order;
+    return Object.keys(patch).length ? [{ id: record.id, patch }] : [];
+  });
+}
+
+async function saveOrder(path, changes, message) {
+  if (!changes.length) return;
+  await act(async () => {
+    // Each PATCH is independent. On failure, act reloads any changes already saved.
+    for (const change of changes) await api("PATCH", path + change.id, change.patch);
+  }, message);
+}
+
+function moveTask(id, listId, sectionId, beforeId = null) {
+  const item = data.items.find((item) => item.id === id);
+  if (!item || !listById(listId) || (sectionId && sectionById(sectionId)?.list_id !== listId)) {
+    show("That task or destination is no longer available. Refresh and try again.", true);
+    return;
+  }
+  const group = taskGroup(item, listId, sectionId);
+  return saveOrder("/api/items/", orderChanges(group, item, beforeId,
+    { list_id: listId, section_id: sectionId }), "Task order saved.");
+}
+
+function moveList(id, beforeId = null) {
+  const lists = customLists();
+  const list = lists.find((list) => list.id === id);
+  if (!list) {
+    show("Only custom lists can be reordered.", true);
+    return;
+  }
+  return saveOrder("/api/lists/", orderChanges(lists, list, beforeId), "List order saved.");
+}
+
+function stepBefore(records, id, direction) {
+  const index = records.findIndex((record) => record.id === id);
+  const target = index + direction;
+  if (index < 0 || target < 0 || target >= records.length) return undefined;
+  return direction < 0 ? records[target].id : (records[target + 1]?.id || null);
+}
+
+function stepTask(item, direction) {
+  const before = stepBefore(taskGroup(item, item.list_id, item.section_id), item.id, direction);
+  if (before !== undefined) moveTask(item.id, item.list_id, item.section_id, before);
+}
+
+function stepList(list, direction) {
+  const before = stepBefore(customLists(), list.id, direction);
+  if (before !== undefined) moveList(list.id, before);
+}
+
+// ---- Drag handles and drop targets. Only drags started by this page are accepted. ----
+
+function clearDropMarks() {
+  for (const node of document.querySelectorAll(".drop-target, .insert-before, .insert-after")) {
+    node.classList.remove("drop-target", "insert-before", "insert-after");
+  }
+}
+
+function endDrag() {
+  dragging = null;
+  clearDropMarks();
+  for (const node of document.querySelectorAll(".dragging")) node.classList.remove("dragging");
+}
+
+function dragHandle(kind, id, label, openOptions) {
+  const handle = el("button", { id: "drag-" + kind + "-" + id, type: "button", className: "drag-handle", textContent: "⠿", draggable: true,
+    title: "Drag " + label + ", or click for move controls" });
+  handle.setAttribute("aria-label", "Move " + label);
+  handle.addEventListener("click", openOptions);
+  handle.addEventListener("dragstart", (event) => {
+    if (busy || needsRefresh) { event.preventDefault(); return; }
+    dragging = { kind, id };
+    event.dataTransfer.effectAllowed = "move";
+    event.dataTransfer.setData("text/plain", id);
+    handle.closest("li").classList.add("dragging");
+  });
+  handle.addEventListener("dragend", endDrag);
+  return handle;
+}
+
+function dropTarget(node, resolve) {
+  const target = (event) => !busy && !needsRefresh && dragging ? resolve(event, dragging) : null;
+  node.addEventListener("dragover", (event) => {
+    const drop = target(event);
+    if (!drop) return;
+    event.preventDefault();
+    event.stopPropagation();
+    event.dataTransfer.dropEffect = "move";
+    clearDropMarks();
+    node.classList.add(drop.mark || "drop-target");
+  });
+  node.addEventListener("dragleave", (event) => {
+    if (!node.contains(event.relatedTarget)) node.classList.remove("drop-target", "insert-before", "insert-after");
+  });
+  node.addEventListener("drop", (event) => {
+    const drop = target(event);
+    if (!drop) return;
+    event.preventDefault();
+    event.stopPropagation();
+    endDrag();
+    drop.save();
+  });
+}
+
+function insertion(event, node, records, targetId) {
+  const rect = node.getBoundingClientRect();
+  const after = event.clientY > rect.top + rect.height / 2;
+  const index = records.findIndex((record) => record.id === targetId);
+  return { before: after ? (records[index + 1]?.id || null) : targetId,
+    mark: after ? "insert-after" : "insert-before" };
+}
+
+document.addEventListener("keydown", (event) => {
+  if (event.key === "Escape") endDrag();
+});
+document.addEventListener("dragover", (event) => {
+  if (!event.defaultPrevented) clearDropMarks();
+});
 
 // ---- Rendering. All user text goes through textContent, never innerHTML. ----
 
@@ -326,16 +570,40 @@ function render() {
 function renderNav() {
   const views = $("views");
   views.replaceChildren();
-  const add = (id, name, count) => {
-    const button = el("button", { type: "button", className: view === id ? "active" : "" },
-      [el("span", { textContent: name }), el("span", { className: "count", textContent: count || "" })]);
+  $("lists").replaceChildren();
+  const add = (id, name, count, custom) => {
+    const button = el("button", { id: "nav-" + id, type: "button", className: "nav-button" },
+      [el("span", { className: "nav-icon", textContent: id === TODAY ? "☀" : id === inbox()?.id ? "⌂" : "#" }),
+       el("span", { className: "nav-name", textContent: name }),
+       el("span", { className: "count", textContent: count || "" })]);
+    if (view === id) button.setAttribute("aria-current", "page");
     button.addEventListener("click", () => { view = id; render(); });
-    views.append(el("li", {}, [button]));
+    const row = el("li", { className: "nav-row" + (view === id ? " active" : "") }, [button]);
+    if (id !== TODAY) {
+      dropTarget(row, (event, drag) => {
+        if (drag.kind === "task") return { save: () => moveTask(drag.id, id, null) };
+        if (!custom || drag.id === id) return null;
+        const lists = customLists().filter((list) => list.id !== drag.id);
+        const place = insertion(event, row, lists, id);
+        return { mark: place.mark, save: () => moveList(drag.id, place.before) };
+      });
+    }
+    if (custom) {
+      const list = listById(id);
+      const options = actionMenu("List order for " + name, "list-options-" + id);
+      addAction(options, "Move up", () => stepList(list, -1), stepBefore(customLists(), id, -1) === undefined);
+      addAction(options, "Move down", () => stepList(list, 1), stepBefore(customLists(), id, 1) === undefined);
+      row.prepend(dragHandle("list", id, name, () => { options.open = true; options.firstChild.focus(); }));
+      row.append(options);
+    }
+    (custom ? $("lists") : views).append(row);
   };
   const today = todayItems();
-  add(TODAY, "Today", today.overdue.length + today.today.filter((i) => !i.completed_at).length);
-  for (const list of [...data.lists].sort(byOrder)) {
-    add(list.id, list.name, data.items.filter((i) => i.list_id === list.id && !i.completed_at).length);
+  const home = inbox();
+  if (home) add(home.id, "Inbox", data.items.filter((i) => i.list_id === home.id && !i.completed_at).length, false);
+  add(TODAY, "Today", today.overdue.length + today.today.filter((i) => !i.completed_at).length, false);
+  for (const list of home ? customLists() : []) {
+    add(list.id, list.name, data.items.filter((i) => i.list_id === list.id && !i.completed_at).length, true);
   }
 }
 
@@ -348,15 +616,22 @@ function renderMain() {
   $("view-title").textContent = view === TODAY ? "Today" : list ? list.name : "";
   $("rename-list").hidden = !list || isInbox;
   $("delete-list").hidden = !list || isInbox;
+  $("list-menu").hidden = !list || isInbox;
+  $("list-menu").open = false;
   $("new-item").hidden = !list;
   $("new-section").hidden = !list;
+  const openCount = view === TODAY ? Object.values(todayItems()).flat().filter((i) => !i.completed_at).length :
+    data.items.filter((i) => i.list_id === view && !i.completed_at).length;
+  $("view-summary").textContent = openCount + (openCount === 1 ? " task" : " tasks") + " to focus on";
+  $("order-hint").textContent = view === TODAY ? "Sorted by date. Open a list to arrange tasks." :
+    "Drag the handles to arrange tasks, or use the options beside each task or list.";
 
   if (view === TODAY) {
     const { overdue, today } = todayItems();
     if (overdue.length) {
-      content.append(el("h3", {}, [el("span", { textContent: "Overdue" })]), itemList(overdue, true));
+      content.append(el("h3", {}, [el("span", { textContent: "Overdue" })]), itemList(overdue, null));
     }
-    content.append(el("h3", {}, [el("span", { textContent: "Today" })]), itemList(today, true));
+    content.append(el("h3", {}, [el("span", { textContent: "Today" })]), itemList(today, null));
     return;
   }
   if (!list) return;
@@ -364,8 +639,8 @@ function renderMain() {
   const items = data.items.filter((i) => i.list_id === list.id && visible(i));
   const sections = data.sections.filter((s) => s.list_id === list.id).sort(byOrder);
   const loose = items.filter((i) => !i.section_id || !sectionById(i.section_id));
-  // Show the "no section" group when it has items, or when there is nothing else to show.
-  if (loose.length || !sections.length) content.append(itemList(loose.sort(byItem), false));
+  if (sections.length) content.append(el("h3", {}, [el("span", { textContent: "No section" })]));
+  content.append(itemList(loose.sort(byItem), { listId: list.id, sectionId: null }));
   for (const section of sections) {
     const rename = el("button", { type: "button", className: "link", textContent: "Rename" });
     rename.addEventListener("click", () => renameSection(section));
@@ -373,18 +648,42 @@ function renderMain() {
     remove.addEventListener("click", () => deleteSection(section));
     content.append(
       el("h3", {}, [el("span", { textContent: section.name }), rename, remove]),
-      itemList(items.filter((i) => i.section_id === section.id).sort(byItem), false),
+      itemList(items.filter((i) => i.section_id === section.id).sort(byItem), { listId: list.id, sectionId: section.id }),
     );
   }
 }
 
-function itemList(items, showPlace) {
-  return el("ul", { className: "items" }, items.map((item) => itemRow(item, showPlace)));
+function itemList(items, destination) {
+  const list = el("ul", { className: "items" }, items.map((item) => itemRow(item, !destination)));
+  if (destination) {
+    list.dataset.section = destination.sectionId || "";
+    list.setAttribute("aria-label", destination.sectionId ? sectionById(destination.sectionId).name : "No section");
+    dropTarget(list, (event, drag) => drag.kind === "task" ?
+      { save: () => moveTask(drag.id, destination.listId, destination.sectionId) } : null);
+  }
+  return list;
+}
+
+function actionMenu(label, id) {
+  const summary = el("summary", { id, textContent: "•••" });
+  summary.setAttribute("aria-label", label);
+  return el("details", { className: "menu" }, [summary, el("div", { className: "actions" })]);
+}
+
+function addAction(menu, label, handler, disabled = false, extra = "") {
+  const button = el("button", { type: "button", className: "link " + extra, textContent: label, disabled });
+  button.addEventListener("click", () => {
+    menu.open = false;
+    menu.firstChild.focus();
+    handler();
+  });
+  menu.lastChild.append(button);
 }
 
 function itemRow(item, showPlace) {
   const done = Boolean(item.completed_at);
-  const check = el("input", { type: "checkbox", checked: done, title: done ? "Reopen" : "Complete" });
+  const check = el("input", { id: "check-" + item.id, type: "checkbox", checked: done, title: done ? "Reopen" : "Complete" });
+  check.setAttribute("aria-label", (done ? "Reopen " : "Complete ") + item.title);
   check.addEventListener("change", () => {
     if (done) {
       act(() => api("PATCH", "/api/items/" + item.id, { completed_at: null }), "Reopened: " + item.title);
@@ -415,12 +714,14 @@ function itemRow(item, showPlace) {
   if (item.notes) body.append(el("div", { className: "notes", textContent: item.notes }));
   if (meta.childNodes.length) body.append(meta);
 
-  const actions = el("div", { className: "actions" });
-  const button = (label, handler, extra) => {
-    const b = el("button", { type: "button", className: "link " + (extra || ""), textContent: label });
-    b.addEventListener("click", handler);
-    actions.append(b);
-  };
+  const actions = actionMenu("Task options for " + item.title, "task-options-" + item.id);
+  const button = (label, handler, extra) => addAction(actions, label, handler, false, extra);
+  if (!showPlace) {
+    const group = taskGroup(item, item.list_id, item.section_id);
+    addAction(actions, "Move up", () => stepTask(item, -1), stepBefore(group, item.id, -1) === undefined);
+    addAction(actions, "Move down", () => stepTask(item, 1), stepBefore(group, item.id, 1) === undefined);
+  }
+  button("Move to list / section", () => openEditor(item));
   if (!done) {
     button("+1h", () => act(() => api("POST", "/api/items/" + item.id + "/snooze", { minutes: 60 }),
       "Snoozed 1 hour: " + item.title));
@@ -438,7 +739,20 @@ function itemRow(item, showPlace) {
     }
   }, "danger");
 
-  return el("li", { className: "item" + (done ? " done" : "") }, [check, body, actions]);
+  const row = el("li", { className: "item" + (done ? " done" : "") }, [check, body, actions]);
+  row.dataset.item = item.id;
+  if (!showPlace) {
+    row.prepend(dragHandle("task", item.id, item.title, () => { actions.open = true; actions.firstChild.focus(); }));
+    dropTarget(row, (event, drag) => {
+      const moving = data.items.find((other) => other.id === drag.id);
+      if (drag.kind !== "task" || !moving || Boolean(moving.completed_at) !== done) return null;
+      if (moving.id === item.id) return { save: () => {} };
+      const group = taskGroup(moving, item.list_id, item.section_id).filter((other) => other.id !== moving.id);
+      const place = insertion(event, row, group, item.id);
+      return { mark: place.mark, save: () => moveTask(moving.id, item.list_id, item.section_id, place.before) };
+    });
+  }
+  return row;
 }
 
 // ---- Editing an item ----
@@ -454,6 +768,7 @@ function fillSections(listId, selected) {
 
 function openEditor(item) {
   editing = item;
+  $("edit-status").textContent = "";
   $("edit-title").value = item.title;
   $("edit-notes").value = item.notes;
   $("edit-due").value = toLocalInput(item.due_at);
@@ -472,6 +787,10 @@ for (const clear of document.querySelectorAll("[data-clear]")) {
   clear.addEventListener("click", () => { $(clear.dataset.clear).value = ""; });
 }
 $("edit-cancel").addEventListener("click", () => $("editor").close());
+$("editor").addEventListener("close", () => {
+  const target = (editing && $("task-options-" + editing.id)) || $("nav-" + view);
+  if (target) target.focus();
+});
 
 $("edit-form").addEventListener("submit", async (event) => {
   event.preventDefault();
@@ -489,7 +808,14 @@ $("edit-form").addEventListener("submit", async (event) => {
   // does not move a reminder by a few seconds and make it fire again.
   if ($("edit-due").value !== toLocalInput(item.due_at)) patch.due_at = fromLocalInput($("edit-due").value);
   if ($("edit-remind").value !== toLocalInput(item.remind_at)) patch.remind_at = fromLocalInput($("edit-remind").value);
-  if (await act(() => api("PATCH", "/api/items/" + item.id, patch), "Saved: " + title)) {
+  if (await act(async () => {
+    await api("PATCH", "/api/items/" + item.id, patch);
+    if (patch.list_id !== item.list_id || patch.section_id !== item.section_id) {
+      const moved = { ...item, ...patch };
+      const changes = orderChanges(taskGroup(item, patch.list_id, patch.section_id), moved, null);
+      for (const change of changes) await api("PATCH", "/api/items/" + change.id, change.patch);
+    }
+  }, "Saved: " + title)) {
     $("editor").close();
   }
 });
@@ -557,7 +883,7 @@ $("new-item").addEventListener("submit", async (event) => {
   }
 });
 
-$("show-completed").addEventListener("change", () => act(() => Promise.resolve()));
+$("show-completed").addEventListener("change", () => act(null));
 
 // ---- Capture ----
 
@@ -587,10 +913,10 @@ $("capture").addEventListener("submit", async (event) => {
   input.focus();
 });
 
-act(() => Promise.resolve()).then(() => $("capture-text").focus());
+act(null).then(() => $("capture-text").focus());
 // Pick up changes made from the phone or CLI when coming back to the tab.
 document.addEventListener("visibilitychange", () => {
-  if (!document.hidden && localStorage.getItem(TOKEN_KEY)) act(() => Promise.resolve());
+  if (!document.hidden && !busy && localStorage.getItem(TOKEN_KEY)) act(null);
 });
 </script>
 </body>
