@@ -1,6 +1,8 @@
 # Rust
-/target/
+target/
 **/*.rs.bk
+*.profraw
+*.profdata
 
 # Swift / Xcode
 .build/
@@ -19,6 +21,7 @@ data/
 *.db
 *.db-wal
 *.db-shm
+*.db-journal
 
 # OS / Editor
 .DS_Store

@@ -5,7 +5,10 @@ DaneTasks.xcodeproj/
 Config/Signing.local.xcconfig
 
 # Xcode and SwiftPM build output
+build/
 xcuserdata/
 DerivedData/
 DaneTasksKit/.build/
 DaneTasksKit/.swiftpm/
+*.xcarchive/
+*.xcresult/
