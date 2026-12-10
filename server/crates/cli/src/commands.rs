@@ -6,7 +6,9 @@ use std::path::PathBuf;
 use anyhow::{Context as _, bail};
 use chrono::{DateTime, Utc};
 
-use dane_tasks_shared::{CaptureRequest, INBOX_LIST_NAME, Item, StateResponse, Timestamp};
+use dane_tasks_shared::{
+    CaptureRequest, INBOX_LIST_NAME, Item, SearchItemsQuery, StateResponse, Timestamp,
+};
 
 use crate::cli::{Cli, Command};
 use crate::client::Client;
@@ -68,6 +70,7 @@ async fn execute(command: Command, context: &Context, out: &mut impl Write) -> a
     match command {
         Command::Add { text } => capture(context, &text.join(" "), out).await,
         Command::Undo => undo(context, out).await,
+        Command::Find { text } => search(context, &text.join(" "), out).await,
         Command::Today => {
             let state = context.client.state().await?;
             view(context, &state).write_today(out)?;
@@ -88,6 +91,24 @@ async fn execute(command: Command, context: &Context, out: &mut impl Write) -> a
 
 fn view<'a>(context: &Context, state: &'a StateResponse) -> View<'a> {
     View::new(state, context.config.timezone, context.now)
+}
+
+async fn search(context: &Context, text: &str, out: &mut impl Write) -> anyhow::Result<()> {
+    let text = text.trim();
+    if text.is_empty() {
+        bail!("nothing to find: type some text after `rem find`");
+    }
+    let response = context
+        .client
+        .search_items(&SearchItemsQuery { q: text.to_owned() })
+        .await?;
+    if response.items.is_empty() {
+        writeln!(out, "No matching tasks.")?;
+        return Ok(());
+    }
+    let state = context.client.state().await?;
+    view(context, &state).write_search(out, &response.items)?;
+    Ok(())
 }
 
 async fn capture(context: &Context, text: &str, out: &mut impl Write) -> anyhow::Result<()> {
@@ -205,7 +226,7 @@ mod tests {
 
     use axum::extract::State;
     use axum::http::StatusCode;
-    use axum::routing::post;
+    use axum::routing::{get, post};
     use serde::Serialize;
     use serde::de::DeserializeOwned;
     use tempfile::TempDir;
@@ -399,6 +420,191 @@ mod tests {
 
     fn short(item: &Item) -> String {
         ShortId::new(item.id.as_str()).to_string()
+    }
+
+    #[tokio::test]
+    async fn find_searches_literal_text_across_lists_and_preserves_completed_results() {
+        let server = TestServer::start().await;
+        let dir = tempfile::tempdir().expect("create temporary directory");
+        let context = server.context(&dir);
+        let inbox = server.remote.state().await.lists.remove(0);
+        let work: List = server
+            .remote
+            .post(
+                "/api/lists",
+                &CreateListRequest {
+                    name: "Work".to_owned(),
+                    color: None,
+                    icon: None,
+                    sort_order: None,
+                },
+            )
+            .await;
+        let literal = "buy 50%_+&?#\\\" 牛奶 milk";
+        let title_match = server
+            .remote
+            .create_item(&inbox, None, &literal.to_uppercase(), None)
+            .await;
+        let notes_match: Item = server
+            .remote
+            .post(
+                "/api/items",
+                &CreateItemRequest {
+                    list_id: work.id.clone(),
+                    section_id: None,
+                    title: "Notes match".to_owned(),
+                    notes: Some(format!("before {literal} after")),
+                    due_at: None,
+                    remind_at: None,
+                    priority: None,
+                },
+            )
+            .await;
+        let completed = server
+            .remote
+            .create_item(&inbox, None, &format!("Completed {literal}"), None)
+            .await;
+        // Outside the default state snapshot's 24-hour completed window.
+        server
+            .remote
+            .http
+            .patch(format!("{}/api/items/{}", server.remote.url, completed.id))
+            .bearer_auth(TOKEN)
+            .json(&serde_json::json!({
+                "completed_at": (chrono::Utc::now() - chrono::TimeDelta::days(2))
+                    .to_rfc3339()
+            }))
+            .send()
+            .await
+            .and_then(reqwest::Response::error_for_status)
+            .expect("complete an older task");
+        let unrelated = server
+            .remote
+            .create_item(&inbox, None, "buy 50xx 牛奶 milk", None)
+            .await;
+
+        let text = run_ok(
+            &context,
+            Command::Find {
+                text: vec![
+                    "  buy".to_owned(),
+                    "50%_+&?#\\\" 牛奶".to_owned(),
+                    "milk  ".to_owned(),
+                ],
+            },
+        )
+        .await;
+        assert_eq!(item_row(&text, &short(&title_match))[5], "Open");
+        assert_eq!(
+            item_row(&text, &short(&notes_match)),
+            [
+                short(&notes_match).as_str(),
+                "Notes match",
+                "-",
+                "-",
+                "Work",
+                "Open"
+            ]
+        );
+        assert_eq!(item_row(&text, &short(&completed))[5], "Completed");
+        assert!(!text.contains(&short(&unrelated)), "{text}");
+        for open in [&title_match, &notes_match] {
+            assert!(
+                text.find(&short(open)) < text.find(&short(&completed)),
+                "{text}"
+            );
+        }
+
+        let text = run_ok(
+            &context,
+            Command::Find {
+                text: vec!["no matching text".to_owned()],
+            },
+        )
+        .await;
+        assert_eq!(text, "No matching tasks.\n");
+    }
+
+    #[tokio::test]
+    async fn find_rejects_blank_text_and_reports_authentication_errors() {
+        let server = TestServer::start().await;
+        let dir = tempfile::tempdir().expect("create temporary directory");
+        let mut context = server.context(&dir);
+        context.config.token = Token::from("wrong".to_owned());
+        context.client = Client::new(&context.config).expect("client starts");
+
+        for text in [
+            vec![],
+            vec![" \t\n".to_owned()],
+            vec![" ".to_owned(), " ".to_owned()],
+        ] {
+            let error = run(&context, Command::Find { text })
+                .await
+                .expect_err("blank query");
+            assert!(
+                error
+                    .to_string()
+                    .contains("type some text after `rem find`"),
+                "{error:#}"
+            );
+        }
+        let mut out = Vec::new();
+        let error = execute(
+            Command::Find {
+                text: vec!["milk".to_owned()],
+            },
+            &context,
+            &mut out,
+        )
+        .await
+        .expect_err("wrong token");
+        assert!(
+            matches!(error.downcast_ref::<ClientError>(), Some(ClientError::Api { status, .. }) if *status == StatusCode::UNAUTHORIZED),
+            "{error:#}"
+        );
+        assert!(out.is_empty());
+    }
+
+    #[tokio::test]
+    async fn find_never_turns_failed_or_malformed_responses_into_empty_results() {
+        let dir = tempfile::tempdir().expect("create temporary directory");
+        for (status, body) in [
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                r#"{"error":{"code":"internal","message":"Search failed"}}"#,
+            ),
+            (StatusCode::BAD_GATEWAY, "<html>proxy failure</html>"),
+            (StatusCode::OK, "not JSON"),
+            (StatusCode::OK, "{}"),
+        ] {
+            let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind a port");
+            let config = Config {
+                url: format!("http://{}", listener.local_addr().expect("bound address")),
+                token: Token::from(TOKEN.to_owned()),
+                timezone: chrono_tz::America::Los_Angeles,
+            };
+            let context = Context {
+                client: Client::new(&config).expect("client starts"),
+                config,
+                last_capture: dir.path().join("last-capture.json"),
+                now: NOW.parse().expect("valid time"),
+            };
+            let app =
+                axum::Router::new().route("/api/items", get(move || async move { (status, body) }));
+            let task = tokio::spawn(async move { axum::serve(listener, app).await });
+            let mut out = Vec::new();
+            let result = execute(
+                Command::Find {
+                    text: vec!["milk".to_owned()],
+                },
+                &context,
+                &mut out,
+            )
+            .await;
+            task.abort();
+            assert!(result.is_err(), "{status} {body}");
+            assert!(out.is_empty(), "{out:?}");
+        }
     }
 
     #[tokio::test]

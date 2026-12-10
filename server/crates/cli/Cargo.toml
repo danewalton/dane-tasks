@@ -19,7 +19,7 @@ chrono-tz = { workspace = true, features = ["std"] }
 clap = { workspace = true, features = ["derive", "error-context", "help", "std", "usage"] }
 comfy-table.workspace = true
 iana-time-zone.workspace = true
-reqwest = { workspace = true, features = ["json", "rustls"] }
+reqwest = { workspace = true, features = ["json", "query", "rustls"] }
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true

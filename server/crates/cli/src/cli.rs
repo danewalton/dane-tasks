@@ -9,6 +9,7 @@ Examples:
   rem buy milk tomorrow                 Capture text (same as `rem add ...`)
   rem add today call mom                Use `add` when the text starts with a command name
   rem today                             Overdue items and items due today
+  rem find buy milk                     Search titles and notes across all lists
   rem done 7xwb4n                       Complete an item by its short ID
   rem snooze 7xwb 2h                    Snooze for 30m, 2h, 1d, or until tomorrow 09:00
 
@@ -61,6 +62,18 @@ pub(crate) enum Command {
 
     /// Show overdue items and items due today.
     Today,
+
+    /// Search titles and notes in all lists, including tasks completed in the last 30 days.
+    Find {
+        /// Literal text to find. Several words are joined with spaces.
+        #[arg(
+            value_name = "TEXT",
+            required = true,
+            trailing_var_arg = true,
+            allow_hyphen_values = true
+        )]
+        text: Vec<String>,
+    },
 
     /// Show open items in the Inbox.
     Inbox,
@@ -138,5 +151,27 @@ mod tests {
 
         let result = Cli::try_parse_from(["rem", "snooze", "7xwb", "soon"]);
         assert!(result.is_err(), "{result:?}");
+    }
+
+    #[test]
+    fn find_accepts_multiword_and_literal_text_but_requires_an_argument() {
+        for words in [
+            vec!["buy", "milk", "--today"],
+            vec!["buy milk --today"],
+            vec!["50%_+&?#\\\"牛奶"],
+        ] {
+            let args: Vec<&str> = std::iter::once("find")
+                .chain(words.iter().copied())
+                .collect();
+            match parse(&args).command {
+                Some(Command::Find { text }) => assert_eq!(text, words),
+                other => panic!("expected find, got {other:?}"),
+            }
+        }
+        assert!(Cli::try_parse_from(["rem", "find"]).is_err());
+        match parse(&["add", "find", "milk"]).command {
+            Some(Command::Add { text }) => assert_eq!(text, ["find", "milk"]),
+            other => panic!("expected add, got {other:?}"),
+        }
     }
 }

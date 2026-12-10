@@ -8,7 +8,7 @@ use serde::de::DeserializeOwned;
 
 use dane_tasks_shared::{
     CaptureRequest, CaptureResponse, ErrorBody, ErrorCode, HealthResponse, Item, ItemId,
-    SnoozeRequest, StateResponse,
+    SearchItemsQuery, SearchItemsResponse, SnoozeRequest, StateResponse,
 };
 
 use crate::config::{Config, Token};
@@ -57,6 +57,15 @@ impl Client {
     pub(crate) async fn state(&self) -> Result<StateResponse, ClientError> {
         self.call(Method::GET, "/api/state".to_owned(), None::<&()>)
             .await
+    }
+
+    pub(crate) async fn search_items(
+        &self,
+        query: &SearchItemsQuery,
+    ) -> Result<SearchItemsResponse, ClientError> {
+        let path = "/api/items";
+        let request = self.authorized_request(Method::GET, path).query(query);
+        read_json(send(request, path).await?, path).await
     }
 
     pub(crate) async fn capture(
@@ -112,14 +121,17 @@ impl Client {
         path: &str,
         body: Option<&impl Serialize>,
     ) -> Result<Response, ClientError> {
-        let mut request = self
-            .http
-            .request(method, format!("{}{path}", self.url))
-            .bearer_auth(self.token.expose());
+        let mut request = self.authorized_request(method, path);
         if let Some(body) = body {
             request = request.json(body);
         }
         send(request, path).await
+    }
+
+    fn authorized_request(&self, method: Method, path: &str) -> RequestBuilder {
+        self.http
+            .request(method, format!("{}{path}", self.url))
+            .bearer_auth(self.token.expose())
     }
 }
 

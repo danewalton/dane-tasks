@@ -55,13 +55,26 @@ impl<'a> View<'a> {
         items: impl IntoIterator<Item = &'b Item>,
         place: Place,
     ) -> io::Result<()> {
-        writeln!(out, "{}", self.item_table(items, place))
+        writeln!(out, "{}", self.item_table(items, place, false))
     }
 
-    fn item_table<'b>(&self, items: impl IntoIterator<Item = &'b Item>, place: Place) -> Table {
+    /// Preserves the server's search ordering and shows completion only in this view.
+    pub(crate) fn write_search(&self, out: &mut impl Write, items: &[Item]) -> io::Result<()> {
+        writeln!(out, "{}", self.item_table(items, Place::Show, true))
+    }
+
+    fn item_table<'b>(
+        &self,
+        items: impl IntoIterator<Item = &'b Item>,
+        place: Place,
+        show_status: bool,
+    ) -> Table {
         let mut headers = vec!["ID", "Title", "Due", "Reminder"];
         if place == Place::Show {
             headers.push("List / Section");
+        }
+        if show_status {
+            headers.push("Status");
         }
         let mut table = table(&headers);
         // Keep the displayed ID on one line so it can be copied into another command.
@@ -95,6 +108,13 @@ impl<'a> View<'a> {
                     name.push_str(&section.name);
                 }
                 cells.push(name);
+            }
+            if show_status {
+                cells.push(if item.completed_at.is_some() {
+                    "Completed".to_owned()
+                } else {
+                    "Open".to_owned()
+                });
             }
             table.add_row(cells);
         }
@@ -386,6 +406,19 @@ mod tests {
     }
 
     #[test]
+    fn search_shows_status_without_filtering_or_reordering_results() {
+        let text = render(|view, out| view.write_search(out, &view.state.items[..2]));
+        assert_eq!(
+            rows(&text),
+            [
+                ["ID", "Title", "Due", "Reminder", "List / Section", "Status"],
+                ["milk00", "Milk", "-", "-", "Groceries / Dairy", "Open"],
+                ["done00", "Done", "today 11:00", "-", "Inbox", "Completed"],
+            ]
+        );
+    }
+
+    #[test]
     fn today_says_when_nothing_is_due() {
         let text = render(|view, out| {
             let empty = StateResponse {
@@ -474,7 +507,7 @@ mod tests {
             ..item("01JF3Q8Z9KLONG0000000000AA", title)
         };
         for width in [40, 60, 100] {
-            let mut table = view.item_table([&item], Place::Show);
+            let mut table = view.item_table([&item], Place::Show, false);
             table.set_width(width);
             let text = table.to_string();
             assert!(

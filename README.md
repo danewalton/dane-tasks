@@ -66,6 +66,7 @@ Enter your server URL (for example, `https://tasks.yourdomain.com`), your server
 | `rem buy milk tomorrow` | Turn natural-language text into one or more tasks. |
 | `rem add today call mom` | Capture text that starts with a command name, such as `today`. |
 | `rem today` | Show overdue tasks and tasks due today, earliest first. |
+| `rem find buy milk` | Search titles and notes across all lists for one literal substring (ASCII case-insensitive). Includes open tasks and tasks completed in the last 30 days, open first. |
 | `rem inbox` | Show open tasks in Inbox. |
 | `rem ls` | Show lists and their open-task counts. |
 | `rem ls Shopping` | Show one list's open tasks, grouped by section. List names ignore case. |
@@ -84,6 +85,8 @@ rem "Call the dentist tomorrow at 9 AM. Also buy milk."
 Task views and capture, completion, and snooze results use bordered tables with ID, Title, Due, and Reminder columns. Views spanning lists also show List / Section. Tables wrap long text to fit the terminal and support Unicode titles. Redirected output also contains plain-text tables, without terminal controls.
 
 All times use your configured timezone, including daylight saving changes. `-` means no due time or reminder is set. Priority appears before the title as `!`, `!!`, or `!!!`. Completed tasks are hidden from list views. If capture saves the original text because the LLM is unavailable, its warning appears below the table.
+
+Search results also show an Open / Completed status column. Search words are joined with spaces; quote shell punctuation as in `rem find "50% + milk"`. Blank searches are rejected, and request failures are reported as errors rather than empty results.
 
 ### Settings
 
