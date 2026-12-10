@@ -637,6 +637,13 @@ document.addEventListener("keydown", (event) => {
   if (event.key === "Escape") endDrag();
 });
 function shortcut(event) {
+  // Some embedded browsers do not close modal dialogs on Escape, so close the help directly.
+  const help = $("shortcut-help");
+  if (event.key === "Escape" && help.open) {
+    event.preventDefault();
+    help.close();
+    return;
+  }
   const target = event.target;
   if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey ||
       (event.shiftKey && event.key !== "?") || event.isComposing || event.keyCode === 229 ||

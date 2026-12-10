@@ -393,6 +393,10 @@ test("shortcuts focus capture/search, navigate from search, and open dismissible
   assert.equal(key(ui, "/").defaultPrevented, false);
   ui.element("close-shortcuts").fire("click");
   assert.equal(ui.element("shortcut-help").open, false);
+  key(ui, "?", { shiftKey: true });
+  assert.equal(key(ui, "Escape").defaultPrevented, true);
+  assert.equal(ui.element("shortcut-help").open, false);
+  assert.equal(key(ui, "Escape").defaultPrevented, false);
 });
 
 test("shortcuts ignore typing, modifiers, IME, repeats, busy state, dialogs, and broken or expired chords", () => {
