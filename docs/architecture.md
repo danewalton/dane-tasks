@@ -89,7 +89,7 @@ The server sets `journal_mode = WAL`, `foreign_keys = ON`, `synchronous = NORMAL
 
 ## 3. HTTP API Contract
 
-All `/api/*` routes require `Authorization: Bearer <API_TOKEN>` (except webhook routes, which verify their own webhook secret). `/healthz`, `/quick-add`, and `/app` are unauthenticated.
+All `/api/*` routes require `Authorization: Bearer <API_TOKEN>` (except webhook routes, which verify their own webhook secret). `/healthz`, `/version`, `/quick-add`, and `/app` are unauthenticated.
 
 ### JSON Conventions
 
@@ -123,6 +123,7 @@ All `/api/*` routes require `Authorization: Bearer <API_TOKEN>` (except webhook 
 ### Health
 
 - `GET /healthz` → `200 { "status": "ok" }`
+- `GET /version` → `200 { "version": "0.1.0", "commit": "<git sha or unknown>", "schema_version": 20261211130000 }`. `commit` comes from the `GIT_COMMIT` image build argument. `schema_version` is the newest database migration that has run (`null` if none has).
 
 ### Quick-Add Page
 

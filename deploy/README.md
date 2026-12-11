@@ -130,6 +130,9 @@ export TOKEN=<your API_TOKEN>
 # Health (no token needed) -> {"status":"ok"}
 curl -sS "$BASE/healthz"
 
+# What's running (no token needed) -> version, git commit, newest database migration
+curl -sS "$BASE/version"
+
 # Full state -> lists (with Inbox), sections, items, server_time
 curl -sS -H "Authorization: Bearer $TOKEN" "$BASE/api/state"
 
@@ -201,7 +204,7 @@ Keep the task paused until a fixed release is available. If a database restore i
 This release changes the database: it adds list folders and the Apple Reminders import history, and it removes Inbox sections. Tasks in those sections, including old completed ones, stay in Inbox in the same order; only the section headings go away. This can't be undone without a backup.
 
 1. **Back up first.** Run the backup script from step 7 and check that the new file is there. The automatic updater also makes a backup, but keep your own copy of `tasks.db` from before this upgrade.
-2. **Upgrade the server before the apps.** Update the server, then open `/app` in the browser, then install the new iOS build. Older iOS builds keep working against the new server, but they don't show folders and still show Inbox section names they have cached until they refresh. The new iOS build needs the new server for folders, triage, and import.
+2. **Upgrade the server before the apps.** Update the server, then open `/app` in the browser, then install the new iOS build. Older iOS builds keep working against the new server, but they don't show folders and still show Inbox section names they have cached until they refresh. The new iOS build needs the new server for folders, triage, and import. To check that the new server is running, open `/version`: `schema_version` should be `20261211130000` or later. A server older than this release has no `/version` page and returns 404.
 3. If the upgraded server won't start, check `docker compose logs app`. To go back, restore the backup from step 1 **and** the previous image together: the old app can't use the upgraded database.
 
 ### Manual upgrade
@@ -211,7 +214,7 @@ cd /volume1/docker/dane-tasks/repo
 # Run the backup script from step 7 first.
 git pull
 cd deploy
-sudo docker compose up -d --build
+sudo GIT_COMMIT=$(git rev-parse HEAD) docker compose up -d --build
 sudo docker compose ps
 ```
 
@@ -224,6 +227,7 @@ The Dockerfile cross-compiles, so one amd64 or arm64 computer can build both Int
 ```sh
 docker buildx create --name dane-tasks --use   # once; the default driver cannot push multi-arch
 docker buildx build -f deploy/Dockerfile \
+  --build-arg GIT_COMMIT=$(git rev-parse HEAD) \
   --platform linux/amd64,linux/arm64 \
   -t ghcr.io/<you>/dane-tasks:latest --push .
 ```
@@ -231,11 +235,14 @@ docker buildx build -f deploy/Dockerfile \
 Then set `APP_IMAGE=ghcr.io/<you>/dane-tasks:latest` in `.env` and run `sudo docker compose pull app && sudo docker compose up -d` on the NAS. Without a registry, build one platform and copy it over:
 
 ```sh
-docker buildx build -f deploy/Dockerfile --platform linux/amd64 -t dane-tasks:latest --load .
+docker buildx build -f deploy/Dockerfile --build-arg GIT_COMMIT=$(git rev-parse HEAD) \
+  --platform linux/amd64 -t dane-tasks:latest --load .
 docker save dane-tasks:latest | gzip > dane-tasks.tar.gz
 # On the NAS:
 sudo docker load < dane-tasks.tar.gz && sudo docker compose up -d --no-build
 ```
+
+`GIT_COMMIT` only labels the build, so `/version` can show which commit is running. Without it, `/version` shows `"commit": "unknown"`. Images from the GitHub workflow set it automatically.
 
 Check your NAS CPU with `uname -m`: `x86_64` means `linux/amd64`, `aarch64` means `linux/arm64`.
 

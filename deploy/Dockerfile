@@ -75,13 +75,17 @@ RUN set -eu; . /env.sh; \
 # Copy the whole workspace so new crates are picked up without editing this file.
 COPY server/ ./
 
+# The commit shown by `GET /version`. Declared here, after the slow layers, so a new
+# commit only rebuilds from this step on.
+ARG GIT_COMMIT=unknown
+
 # Cache mounts keep downloaded crates and compiled dependencies between builds. The
 # target directory lives in a cache mount, so the binary is copied out to /out.
 RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
     --mount=type=cache,target=/usr/local/cargo/git,sharing=locked \
     --mount=type=cache,target=/src/server/target,sharing=locked,id=dane-tasks-target \
     set -eu; . /env.sh; \
-    CARGO_PROFILE_RELEASE_STRIP=symbols \
+    DANE_TASKS_COMMIT="$GIT_COMMIT" CARGO_PROFILE_RELEASE_STRIP=symbols \
       cargo build --locked --release \
         -p dane-tasks-api --bin dane-tasks-server --target "$RUST_TARGET"; \
     mkdir -p /out/data; \

@@ -19,6 +19,32 @@ async fn healthz_needs_no_token() {
 }
 
 #[tokio::test]
+async fn version_needs_no_token_and_reports_the_latest_migration() {
+    let app = TestApp::new().await;
+
+    let response = app
+        .send(request(Method::GET, "/version", None, None))
+        .await
+        .expect_status(StatusCode::OK);
+
+    let latest = std::fs::read_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/migrations"))
+        .expect("read migrations folder")
+        .filter_map(|entry| {
+            let name = entry.ok()?.file_name().into_string().ok()?;
+            name.split('_').next()?.parse::<i64>().ok()
+        })
+        .max()
+        .expect("at least one migration");
+    assert_eq!(response.body["version"], env!("CARGO_PKG_VERSION"));
+    assert!(
+        response.body["commit"]
+            .as_str()
+            .is_some_and(|c| !c.is_empty())
+    );
+    assert_eq!(response.body["schema_version"], latest);
+}
+
+#[tokio::test]
 async fn api_rejects_missing_or_wrong_tokens() {
     let app = TestApp::new().await;
     let wrong_token = format!("{API_TOKEN}x");

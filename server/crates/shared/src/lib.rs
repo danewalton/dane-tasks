@@ -8,7 +8,7 @@ pub use capture::{CaptureRequest, CaptureResponse};
 pub use device::{Environment, RegisterDeviceRequest, TestPushResponse};
 pub use error::{ErrorBody, ErrorCode, ErrorDetail};
 pub use folder::{CreateFolderRequest, Folder, UpdateFolderRequest};
-pub use health::HealthResponse;
+pub use health::{HealthResponse, VersionResponse};
 pub use id::{FolderId, ItemId, ListId, SectionId};
 pub use import::{
     ImportRemindersRequest, ImportRemindersResponse, ImportedReminder, MAX_REMINDERS_PER_IMPORT,

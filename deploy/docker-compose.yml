@@ -17,6 +17,9 @@ services:
     build:
       context: ..
       dockerfile: deploy/Dockerfile
+      # Shown by GET /version. Set it when building: GIT_COMMIT=$(git rev-parse HEAD) docker compose build
+      args:
+        GIT_COMMIT: ${GIT_COMMIT:-unknown}
     image: ${APP_IMAGE:-dane-tasks:latest}
     # Values come from `.env` next to this file. Compose reads that file for `${...}`
     # values, and only the variables listed here reach the container, so the tunnel
