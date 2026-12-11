@@ -9,7 +9,11 @@ extension AppState {
     }
 
     public var sortedLists: [TaskList] {
-        lists.sorted { ($0.sortOrder, $0.name) < ($1.sortOrder, $1.name) }
+        let pinned = inbox?.id
+        return lists.sorted {
+            if ($0.id == pinned) != ($1.id == pinned) { return $0.id == pinned }
+            return ($0.sortOrder, $0.createdAt, $0.id) < ($1.sortOrder, $1.createdAt, $1.id)
+        }
     }
 
     public func list(id: String) -> TaskList? {
@@ -132,6 +136,7 @@ extension TaskItem {
     }
 
     static func listOrder(_ a: TaskItem, _ b: TaskItem) -> Bool {
+        if a.isCompleted != b.isCompleted { return !a.isCompleted }
         if a.sortOrder != b.sortOrder { return a.sortOrder < b.sortOrder }
         if a.createdAt != b.createdAt { return a.createdAt < b.createdAt }
         return a.id < b.id

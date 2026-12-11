@@ -39,6 +39,7 @@ public final class TaskStore {
     public private(set) var state: AppState
     public private(set) var outbox: [OutboxEntry]
     public private(set) var isRefreshing = false
+    public private(set) var isOrganizing = false
     public private(set) var lastSyncAt: Date?
     /// Nil until a full server snapshot is available; launch cache is not authoritative.
     public private(set) var badgeCount: Int?
@@ -56,6 +57,8 @@ public final class TaskStore {
     /// Bumped on every local change, so `refresh` can tell when a snapshot is stale.
     @ObservationIgnored private var revision = 0
     @ObservationIgnored private var activeWrites = 0
+    @ObservationIgnored private var organizationNeedsRefresh = false
+    @ObservationIgnored private var organizationWaiters: [CheckedContinuation<Void, Never>] = []
     /// Queued captures that the user undid while they were being sent.
     @ObservationIgnored private var undoneEntryIDs: Set<UUID> = []
     @ObservationIgnored private var sendingEntryID: UUID?
@@ -246,7 +249,7 @@ public final class TaskStore {
         }
     }
 
-    // MARK: - Other edits (optimistic, rolled back on failure)
+    // MARK: - Organization (confirmed writes, reconciled on failure)
 
     /// Checks or unchecks an item.
     public func setCompleted(_ completed: Bool, itemID: String) async {
@@ -258,11 +261,114 @@ public final class TaskStore {
     }
 
     /// Moves an item to another section or list. `sectionID` nil means unsectioned.
-    public func move(itemID: String, toList listID: String, section sectionID: String?) async {
-        await updateItem(id: itemID, ItemUpdate(listID: listID, sectionID: NullableChange(sectionID)))
+    public func move(itemID: String, toList listID: String, section sectionID: String?, before beforeID: String? = nil) async {
+        guard let item = state.item(id: itemID), !item.isPlaceholder,
+              state.list(id: listID) != nil,
+              sectionID == nil || state.section(id: sectionID!)?.listID == listID else {
+            alertMessage = OrganizationError.missingDestination.localizedDescription
+            return
+        }
+        guard beforeID != itemID else { return }
+        do {
+            let group = state.items(inList: listID, section: sectionID, includeCompleted: true)
+                .filter { $0.isCompleted == item.isCompleted && !$0.isPlaceholder }
+            let ids = group.map(\.id)
+            let next = try Organization.inserting(itemID, into: ids, before: beforeID)
+            guard next != ids || item.listID != listID || item.sectionID != sectionID else { return }
+            await organize {
+                for (index, id) in next.enumerated() {
+                    guard let current = self.state.item(id: id) else { throw OrganizationError.missingDestination }
+                    let rank = index - next.count
+                    let changesPlacement = id == itemID && (current.listID != listID || current.sectionID != sectionID)
+                    guard current.sortOrder != rank || changesPlacement else { continue }
+                    let update = ItemUpdate(
+                        listID: changesPlacement ? listID : nil,
+                        sectionID: changesPlacement ? NullableChange(sectionID) : .unchanged,
+                        sortOrder: rank
+                    )
+                    let saved = try await self.api.updateItem(id: id, update)
+                    self.mutateState { state in
+                        guard var local = state.item(id: id) else { return }
+                        local.listID = saved.listID
+                        local.sectionID = saved.sectionID
+                        local.sortOrder = saved.sortOrder
+                        state.upsert(local)
+                    }
+                }
+            }
+        } catch {
+            alertMessage = Self.message(for: error)
+        }
     }
 
+    /// Only custom lists participate; Inbox is pinned independently of its rank.
+    public func reorderList(id: String, before beforeID: String? = nil) async {
+        let lists = state.sortedLists.filter { !$0.isInbox }
+        guard lists.contains(where: { $0.id == id }) else {
+            alertMessage = "Only custom lists can be reordered."
+            return
+        }
+        do {
+            let ids = lists.map(\.id)
+            let next = try Organization.inserting(id, into: ids, before: beforeID)
+            guard next != ids else { return }
+            await organize {
+                for (index, id) in next.enumerated() {
+                    let rank = index - next.count
+                    guard self.state.list(id: id)?.sortOrder != rank else { continue }
+                    let saved = try await self.api.updateList(id: id, ListUpdate(sortOrder: rank))
+                    self.mutateState { state in
+                        guard let index = state.lists.firstIndex(where: { $0.id == id }) else { return }
+                        state.lists[index].sortOrder = saved.sortOrder
+                    }
+                }
+            }
+        } catch {
+            alertMessage = Self.message(for: error)
+        }
+    }
+
+    private func organize(_ work: () async throws -> Void) async {
+        guard !isOrganizing, !isRefreshing, activeWrites == 0, !isReplaying else {
+            alertMessage = "Wait for the current change to finish, then try again."
+            return
+        }
+        guard !organizationNeedsRefresh, outbox.isEmpty else {
+            alertMessage = "Refresh and sync pending changes before organizing."
+            return
+        }
+        isOrganizing = true
+        beginWrite()
+        defer {
+            isOrganizing = false
+            let waiters = organizationWaiters
+            organizationWaiters.removeAll()
+            for waiter in waiters { waiter.resume() }
+        }
+        do {
+            try await work()
+            endWrite()
+        } catch {
+            endWrite()
+            // PATCHes are not atomic. Keep confirmed writes and reconcile an
+            // uncertain response before accepting another ordering operation.
+            organizationNeedsRefresh = true
+            await refresh()
+            alertMessage = "Order not fully saved. \(Self.message(for: error))"
+                + (organizationNeedsRefresh ? " Refresh before organizing again." : " Showing the saved state.")
+        }
+    }
+
+    private func waitForOrganization() async {
+        while isOrganizing {
+            await withCheckedContinuation { organizationWaiters.append($0) }
+        }
+    }
+
+    // MARK: - Other edits (optimistic, rolled back on failure)
+
     public func updateItem(id: String, _ update: ItemUpdate) async {
+        await waitForOrganization()
         guard let previous = state.item(id: id) else { return }
         guard !previous.isPlaceholder else {
             alertMessage = "This item is still waiting to sync."
@@ -282,6 +388,7 @@ public final class TaskStore {
 
     @discardableResult
     public func createItem(_ body: NewItem) async -> TaskItem? {
+        await waitForOrganization()
         beginWrite()
         defer { endWrite() }
         do {
@@ -295,6 +402,7 @@ public final class TaskStore {
     }
 
     public func deleteItem(id: String) async {
+        await waitForOrganization()
         guard let previous = state.item(id: id) else { return }
         beginWrite()
         defer { endWrite() }
@@ -321,8 +429,11 @@ public final class TaskStore {
 
     @discardableResult
     public func createList(name: String) async -> TaskList? {
+        await waitForOrganization()
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }
+        beginWrite()
+        defer { endWrite() }
         let nextOrder = (state.lists.map(\.sortOrder).max() ?? 0) + 1
         do {
             let list = try await api.createList(NewList(name: trimmed, sortOrder: nextOrder))
@@ -335,6 +446,7 @@ public final class TaskStore {
     }
 
     public func deleteList(id: String) async {
+        await waitForOrganization()
         guard let list = state.list(id: id), !list.isInbox else { return }
         beginWrite()
         defer { endWrite() }
@@ -356,8 +468,11 @@ public final class TaskStore {
 
     @discardableResult
     public func createSection(listID: String, name: String) async -> TaskSection? {
+        await waitForOrganization()
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }
+        beginWrite()
+        defer { endWrite() }
         let nextOrder = (state.sections(inList: listID).map(\.sortOrder).max() ?? -1) + 1
         do {
             let section = try await api.createSection(NewSection(listID: listID, name: trimmed, sortOrder: nextOrder))
@@ -370,8 +485,11 @@ public final class TaskStore {
     }
 
     public func renameSection(id: String, to name: String) async {
+        await waitForOrganization()
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, let index = state.sections.firstIndex(where: { $0.id == id }) else { return }
+        beginWrite()
+        defer { endWrite() }
         let previous = state.sections[index]
         mutateState { $0.sections[index].name = trimmed }
         do {
@@ -385,7 +503,10 @@ public final class TaskStore {
 
     /// Deletes a section. Its items stay in the list, unsectioned (server rule).
     public func deleteSection(id: String) async {
+        await waitForOrganization()
         guard let section = state.section(id: id) else { return }
+        beginWrite()
+        defer { endWrite() }
         let movedIDs = state.items.filter { $0.sectionID == id }.map(\.id)
         mutateState { state in
             state.sections.removeAll { $0.id == id }
@@ -422,6 +543,7 @@ public final class TaskStore {
     }
 
     private func perform(_ mutation: PendingMutation, mayOvertakeQueue: Bool) async -> PerformOutcome {
+        await waitForOrganization()
         let previous = mutation.itemID.flatMap { state.item(id: $0) }
         if previous?.isPlaceholder == true {
             // The server does not know this item yet; its capture is still queued.
@@ -510,6 +632,7 @@ public final class TaskStore {
         lastSyncAt = time
         updateBadge()
         syncError = nil
+        organizationNeedsRefresh = false
         saveState()
     }
 

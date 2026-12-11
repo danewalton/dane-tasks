@@ -75,6 +75,12 @@ struct ItemRowView: View {
         }
         .contextMenu {
             if !item.isPlaceholder {
+                if !showsList {
+                    Button("Move Up", systemImage: "arrow.up") { step(-1) }
+                        .disabled(stepTarget(-1) == nil)
+                    Button("Move Down", systemImage: "arrow.down") { step(1) }
+                        .disabled(stepTarget(1) == nil)
+                }
                 moveMenu
                 Button {
                     Task { await store.snooze(itemID: item.id, .oneHour) }
@@ -94,6 +100,30 @@ struct ItemRowView: View {
                 Label("Delete", systemImage: "trash")
             }
         }
+        .taskDragSource(item)
+    }
+
+    private func stepTarget(_ direction: Int) -> TaskItem? {
+        let group = store.state.items(inList: item.listID, section: item.sectionID, includeCompleted: true)
+            .filter { $0.isCompleted == item.isCompleted && !$0.isPlaceholder }
+        guard let index = group.firstIndex(where: { $0.id == item.id }),
+              group.indices.contains(index + direction) else { return nil }
+        return group[index + direction]
+    }
+
+    private func step(_ direction: Int) {
+        guard let neighbor = stepTarget(direction) else { return }
+        let group = store.state.items(inList: item.listID, section: item.sectionID, includeCompleted: true)
+            .filter { $0.isCompleted == item.isCompleted && !$0.isPlaceholder }
+        let before: String?
+        if direction < 0 {
+            before = neighbor.id
+        } else if let index = group.firstIndex(where: { $0.id == neighbor.id }), index + 1 < group.count {
+            before = group[index + 1].id
+        } else {
+            before = nil
+        }
+        Task { await store.move(itemID: item.id, toList: item.listID, section: item.sectionID, before: before) }
     }
 
     @ViewBuilder

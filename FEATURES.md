@@ -27,6 +27,8 @@ Reconciled against the current code and docs on December 10, 2026. These are imp
   Inbox uses the same refreshable list view as List Detail.
 - [x] **F2. Show and reopen completed tasks** (`ios`)
   Inbox and List Detail have **Show Completed** in their menu. Tap a completed task's checkbox or swipe to mark it not done.
+- [x] **F3. Reorder tasks and lists** (`web`, `ios`)
+  Drag tasks within a list or between sections; custom lists can also be dragged into order. iOS has explicit end-of-group targets (including empty/collapsed sections), other-list targets, and Move Up/Down menus. Ordering uses the existing `PATCH` `sort_order` calls; Inbox stays pinned and Today stays date ordered. Organization requires a server connection; existing offline complete/snooze/capture behavior is unchanged. Native simulator gesture tests verify task/list reordering, empty/collapsed section drops, cross-list moves, and saved placement after relaunch.
 - [x] **F9. One-command TestFlight upload** (`ios`)
   `ios/scripts/testflight.sh` tests, sets a build number, archives, and uploads. `ios/scripts/testflight-remote.sh` runs it on the Mac from Linux. See the [iOS README](ios/README.md#upload-to-testflight).
 
@@ -36,7 +38,6 @@ Reconciled against the current code and docs on December 10, 2026. These are imp
 
 | # | Idea | Help | Effort | Seen in | Notes |
 |---|------|------|--------|---------|-------|
-| F3 | Reorder tasks and lists | Medium | Medium | All of them | The browser already does this with the existing `PATCH` `sort_order` calls. |
 | F4 | Notification button tweaks | Medium | Easy | — | Option to require unlocking for **Complete**; add "Snooze 15 min". |
 | F5 | Today widget (Home and Lock Screen) | High | Medium | Things, Reminders, Todoist | Tap to complete with an App Intent. Needs an App Group so the widget can read saved data. |
 | F6 | Share Extension | High | Medium | Things, Todoist, TickTick | Share a link or text from any app; it becomes a task with the link in the notes. |

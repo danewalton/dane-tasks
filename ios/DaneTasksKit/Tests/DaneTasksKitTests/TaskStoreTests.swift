@@ -133,10 +133,10 @@ final class TaskStoreTests: XCTestCase {
         XCTAssertTrue(store.outbox.isEmpty)
     }
 
-    func testMoveToAnotherSectionIsOptimistic() async throws {
+    func testMoveToAnotherSectionWaitsForServerConfirmation() async throws {
         let gate = Gate()
         let item = try XCTUnwrap(Fixture.state().item(id: Fixture.milkID))
-        let moved = edited(item) { $0.sectionID = Fixture.produceID }
+        let moved = edited(item) { $0.sectionID = Fixture.produceID; $0.sortOrder = -1 }
         let server = MockServer { _ in
             await gate.wait()
             return Respond.json(moved)
@@ -145,7 +145,8 @@ final class TaskStoreTests: XCTestCase {
 
         let task = Task { await store.move(itemID: Fixture.milkID, toList: Fixture.groceriesID, section: Fixture.produceID) }
         await gate.waitForRequest()
-        XCTAssertEqual(store.state.item(id: Fixture.milkID)?.sectionID, Fixture.produceID)
+        XCTAssertEqual(store.state.item(id: Fixture.milkID)?.sectionID, Fixture.dairyID)
+        XCTAssertTrue(store.isOrganizing)
 
         await gate.open()
         await task.value
@@ -153,18 +154,29 @@ final class TaskStoreTests: XCTestCase {
         XCTAssertEqual(store.state.item(id: Fixture.milkID), moved)
         let request = try XCTUnwrap(server.requests.first)
         XCTAssertEqual(MockServer.describe(request), "PATCH /api/items/\(Fixture.milkID)")
-        XCTAssertEqual(try bodyObject(request), ["list_id": Fixture.groceriesID, "section_id": Fixture.produceID])
+        XCTAssertEqual(try bodyObject(request), ["list_id": Fixture.groceriesID, "section_id": Fixture.produceID, "sort_order": -1])
     }
 
     func testMoveToAnotherListUnsectionedSendsNullSection() async throws {
-        let item = try XCTUnwrap(Fixture.state().item(id: Fixture.milkID))
-        let server = MockServer { _ in Respond.json(edited(item) { $0.listID = Fixture.inboxID; $0.sectionID = nil }) }
+        let initial = try Fixture.state()
+        let server = MockServer { request in
+            let id = request.url!.lastPathComponent
+            let item = initial.item(id: id)!
+            let body = try bodyObject(request)
+            return Respond.json(edited(item) {
+                $0.listID = Fixture.inboxID
+                $0.sectionID = nil
+                $0.sortOrder = body["sort_order"] as! Int
+            })
+        }
         let (store, _) = try makeStore(server)
 
         await store.move(itemID: Fixture.milkID, toList: Fixture.inboxID, section: nil)
 
         XCTAssertEqual(store.state.items(inList: Fixture.inboxID, section: nil).map(\.id), [Fixture.dentistID, Fixture.milkID])
-        XCTAssertEqual(try bodyObject(XCTUnwrap(server.requests.first)), ["list_id": Fixture.inboxID, "section_id": NSNull()])
+        XCTAssertEqual(try bodyObject(XCTUnwrap(server.requests.last)), [
+            "list_id": Fixture.inboxID, "section_id": NSNull(), "sort_order": -1,
+        ])
     }
 
     func testFailedMoveRollsBack() async throws {

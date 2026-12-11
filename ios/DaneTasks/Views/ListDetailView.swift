@@ -16,6 +16,7 @@ struct ListContentView: View {
     @State private var renamingSection: TaskSection?
     @State private var renameText = ""
     @State private var deletingSection: TaskSection?
+    @State private var showsOtherLists = false
     /// Collapsed section IDs, joined with commas. IDs are ULIDs, so they never contain a comma.
     @AppStorage("collapsedSections") private var collapsedRaw = ""
 
@@ -23,34 +24,73 @@ struct ListContentView: View {
         let sectionID: String?
         var id: String { sectionID ?? "" }
     }
+    private enum OrganizationRow: Identifiable {
+        case heading(TaskSection?)
+        case item(TaskItem)
+        case target(listID: String, sectionID: String?, title: String)
+        case otherLists
+        case help
+
+        var id: String {
+            switch self {
+            case .heading(let section): "heading:\(section?.id ?? "none")"
+            case .item(let item): "item:\(item.id)"
+            case .target(let listID, let sectionID, _): "target:\(listID):\(sectionID ?? "none")"
+            case .otherLists: "other-lists"
+            case .help: "help"
+            }
+        }
+
+    }
 
     var body: some View {
-        let state = store.state
-        let unsectioned = state.items(inList: listID, section: nil, includeCompleted: showsCompleted)
-        let sections = state.sections(inList: listID)
+        let rows = organizationRows
 
         List {
-            if !unsectioned.isEmpty {
-                Section {
-                    ForEach(unsectioned) { ItemRowView(item: $0) }
-                }
-            }
-            ForEach(sections) { section in
-                let items = state.items(inList: listID, section: section.id, includeCompleted: showsCompleted)
-                Section {
-                    if !isCollapsed(section.id) {
-                        ForEach(items) { ItemRowView(item: $0) }
+            ForEach(rows) { row in
+                Group {
+                    switch row {
+                    case .heading(let section):
+                        if let section {
+                            sectionHeader(section, count: store.state.items(inList: listID, section: section.id).count)
+                        } else {
+                            Text("No Section")
+                                .font(.headline)
+                                .foregroundStyle(.secondary)
+                        }
+                    case .item(let item):
+                        ItemRowView(item: item)
+                    case .target(_, _, let title):
+                        TaskDropRow(title: title)
+                    case .otherLists:
+                        DisclosureGroup("Move to Another List", isExpanded: $showsOtherLists) {}
+                    case .help:
+                        Text("Drag tasks between rows, or onto a drop target to append. Expand other lists before dragging.")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
                     }
-                } header: {
-                    sectionHeader(section, count: items.filter { !$0.isCompleted }.count)
+                }
+                // Disabling these rows also blocks drops across them in List.
+                .itemProvider {
+                    if case .item(let item) = row, !item.isPlaceholder {
+                        return OrganizationDrag(kind: .task, id: item.id).itemProvider
+                    }
+                    return nil
+                }
+            }
+            .onMove { offsets, index in
+                guard offsets.count == 1, let source = offsets.first,
+                      rows.indices.contains(source), case .item(let item) = rows[source] else { return }
+                move(item, to: index, in: rows)
+            }
+            .onInsert(of: [.daneOrganization]) { index, providers in
+                OrganizationDrag.receive(providers, store: store) { payload in
+                    guard payload.kind == .task, let item = store.state.item(id: payload.id) else { return }
+                    move(item, to: index, in: rows)
                 }
             }
         }
-        .overlay {
-            if unsectioned.isEmpty && sections.isEmpty {
-                ContentUnavailableView("No Items", systemImage: "checkmark.circle", description: Text("Tap + to add one."))
-            }
-        }
+        .disabled(store.isOrganizing)
         .refreshable { await store.refresh() }
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
@@ -110,6 +150,58 @@ struct ListContentView: View {
         } message: { _ in
             Text("Its items stay in the list without a section.")
         }
+    }
+
+    private var organizationRows: [OrganizationRow] {
+        var rows: [OrganizationRow] = [.heading(nil)]
+        rows += store.state.items(inList: listID, section: nil, includeCompleted: showsCompleted).map(OrganizationRow.item)
+        rows.append(.target(listID: listID, sectionID: nil, title: "Drop here — No Section"))
+        for section in store.state.sections(inList: listID) {
+            rows.append(.heading(section))
+            if !isCollapsed(section.id) {
+                rows += store.state.items(inList: listID, section: section.id, includeCompleted: showsCompleted).map(OrganizationRow.item)
+            }
+            rows.append(.target(listID: listID, sectionID: section.id, title: "Drop here — \(section.name)"))
+        }
+        let otherLists = store.state.sortedLists.filter { $0.id != listID }
+        if !otherLists.isEmpty {
+            rows.append(.otherLists)
+            if showsOtherLists {
+                rows += otherLists.map { .target(listID: $0.id, sectionID: nil, title: $0.name) }
+            }
+        }
+        rows.append(.help)
+        return rows
+    }
+
+    private func move(_ item: TaskItem, to index: Int, in rows: [OrganizationRow]) {
+        let preceding = rows.prefix(index).last { $0.id != "item:\(item.id)" }
+        let destination: OrganizationRow?
+        if case .target = preceding {
+            destination = preceding
+        } else {
+            destination = rows.dropFirst(index).first { $0.id != "item:\(item.id)" }
+        }
+        let targetList: String
+        let targetSection: String?
+        var before: String?
+        switch destination {
+        case .item(let target):
+            targetList = target.listID
+            targetSection = target.sectionID
+            before = target.isCompleted == item.isCompleted && !target.isPlaceholder ? target.id : nil
+        case .target(let list, let section, _):
+            targetList = list
+            targetSection = section
+        case .heading(let section):
+            targetList = listID
+            targetSection = section?.id
+            before = store.state.items(inList: listID, section: targetSection, includeCompleted: true)
+                .first { $0.id != item.id && !$0.isPlaceholder && $0.isCompleted == item.isCompleted }?.id
+        default:
+            return
+        }
+        Task { await store.move(itemID: item.id, toList: targetList, section: targetSection, before: before) }
     }
 
     private func sectionHeader(_ section: TaskSection, count: Int) -> some View {

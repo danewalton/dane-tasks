@@ -33,7 +33,9 @@ ios/
 How it works:
 
 - On launch the app shows the cached state from disk at once, then calls `GET /api/state` in the background. It refreshes again whenever the app comes to the foreground and when the network comes back.
-- Checking off, moving, and capturing change the screen at once. If the server rejects the change, it is undone and an alert explains why.
+- Checking off and capturing change the screen at once. If the server rejects the change, it is undone and an alert explains why.
+- **Organize tasks and lists:** long-press and drag a task between rows to reorder it, or onto **Drop here** to append to a section or **No Section**. Empty and collapsed sections keep a drop target. Expand **Move to Another List** before dragging to expose other-list targets (moves there are unsectioned). Drag custom lists into order, including below the last list to move one to the end; **Edit** also shows their reorder handles. Context menus offer **Move Up/Down** and tasks retain **Move To** as a non-drag alternative. Inbox stays pinned; Today remains date ordered and does not accept manual reordering.
+- Organization saves sequential `PATCH` requests, using the same negative ranks as the web app, and displays confirmed writes. Open and completed tasks are ordered independently; placeholders cannot be dragged. Other edits wait for an in-flight organization save. On partial failure an alert explains the error and the app reloads the server state; if that reload fails, refresh successfully before organizing again. Moves/reordering are not queued offline, and pending offline changes must sync first.
 - If the server can't be reached, `complete`, `snooze`, and `capture` wait in a small outbox saved to disk. They are sent in order on the next refresh. Replay stops at the first network or server error and tries again later. Entries the server rejects for good (for example `404` for a deleted item) are dropped so the queue can't get stuck.
 - The server URL is stored in `UserDefaults`. The API token is stored only in the Keychain (this device only, readable after first unlock so Lock Screen buttons work).
 - **Search** queries `GET /api/items?q=…` across every list, preserving server order (open first, then completed in the last 30 days). It matches one literal substring in titles or notes, ASCII case-insensitively. Results show notes and completion status; they are read-only and never replace the full cached snapshot. Clearing the field exits search; failures are shown with Retry.
@@ -92,7 +94,9 @@ Notification buttons (`Complete`, `Snooze 1 Hour`, `Tomorrow 9 AM`) run in the b
 
 ## Tests
 
-The tests cover the `DaneTasksKit` package: JSON fixtures, API/query encoding and errors, search cancellation and stale responses, notification permission policy, badge date boundaries and serialized writes, optimistic/offline badge updates and refresh races, outbox replay, and "tomorrow 09:00" date math.
+The tests cover the `DaneTasksKit` package: JSON fixtures, API/query encoding and errors, search cancellation and stale responses, notification permission policy, badge date boundaries and serialized writes, optimistic/offline badge updates and refresh races, outbox replay, and "tomorrow 09:00" date math. Organization tests cover saved task/list order, cross-list and section moves, completed-task grouping, overlapping edits, and recovery after partial saves.
+
+These package tests exercise ordering logic, not native drag gestures. Before release, check task/list dragging and drops into empty/collapsed sections and other lists on a device.
 
 In Xcode, select the **DaneTasks** scheme and press ⌘U (it runs the package tests). Or open `ios/DaneTasksKit/Package.swift` on its own and press ⌘U.
 
