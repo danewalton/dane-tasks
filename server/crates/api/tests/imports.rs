@@ -100,7 +100,13 @@ async fn imports_reminders_into_the_inbox() {
         assert_eq!(item.raw_input, None);
         assert_eq!(item.completed_at, None);
     }
-    assert_eq!(all_items(&app).await, response.items);
+    // New tasks all start at sort order 0, so the stored order among them is not the
+    // request order.
+    let mut stored = all_items(&app).await;
+    let mut returned = response.items.clone();
+    stored.sort_by(|a, b| a.title.cmp(&b.title));
+    returned.sort_by(|a, b| a.title.cmp(&b.title));
+    assert_eq!(stored, returned);
 }
 
 #[tokio::test]
