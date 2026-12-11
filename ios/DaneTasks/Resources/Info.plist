@@ -31,6 +31,8 @@
 	</dict>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>Connects to your task server when it runs on your home network.</string>
+	<key>NSRemindersFullAccessUsageDescription</key>
+	<string>Reads one Apple Reminders list you choose so its open reminders can be copied into your Inbox. Nothing is changed in Apple Reminders.</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>
@@ -44,7 +46,7 @@
 			<key>UTTypeIdentifier</key>
 			<string>com.danetasks.organization</string>
 			<key>UTTypeDescription</key>
-			<string>DaneTasks task or list</string>
+			<string>DaneTasks task, list, or folder</string>
 			<key>UTTypeConformsTo</key>
 			<array>
 				<string>public.data</string>

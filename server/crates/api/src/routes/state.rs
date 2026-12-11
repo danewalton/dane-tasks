@@ -17,7 +17,7 @@ pub(super) fn routes() -> Router<AppState> {
     Router::new().route("/api/state", get(get_state))
 }
 
-/// Returns all lists and sections, open items, and recently completed items.
+/// Returns all folders, lists, and sections, open items, and recently completed items.
 async fn get_state(
     State(state): State<AppState>,
     Query(query): Query<StateQuery>,
@@ -34,12 +34,14 @@ async fn get_state(
     // Read everything in one transaction so an item never points to a list that was deleted
     // between two of the reads.
     let mut tx = state.db.begin().await?;
+    let folders = store::folders::all(&mut tx).await?;
     let lists = store::lists::all(&mut tx).await?;
     let sections = store::sections::all(&mut tx).await?;
     let items = store::items::open_and_completed_since(&mut tx, completed_since).await?;
     tx.commit().await?;
 
     Ok(Json(StateResponse {
+        folders,
         lists,
         sections,
         items,

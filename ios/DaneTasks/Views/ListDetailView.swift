@@ -2,7 +2,8 @@ import DaneTasksKit
 import SwiftUI
 
 /// Items of one list: unsectioned items first, then collapsible sections.
-/// Used by both the Inbox tab and List Detail.
+/// Drag a task between rows to place it (an indented gap lands inside a
+/// section), or onto a section or list name to add it at the end there.
 struct ListContentView: View {
     @Environment(TaskStore.self) private var store
 
@@ -17,6 +18,8 @@ struct ListContentView: View {
     @State private var renameText = ""
     @State private var deletingSection: TaskSection?
     @State private var showsOtherLists = false
+    @State private var drop: TaskDrop?
+    @State private var heights = RowHeights()
     /// Collapsed section IDs, joined with commas. IDs are ULIDs, so they never contain a comma.
     @AppStorage("collapsedSections") private var collapsedRaw = ""
 
@@ -24,69 +27,56 @@ struct ListContentView: View {
         let sectionID: String?
         var id: String { sectionID ?? "" }
     }
-    private enum OrganizationRow: Identifiable {
-        case heading(TaskSection?)
+
+    private enum Content {
         case item(TaskItem)
-        case target(listID: String, sectionID: String?, title: String)
+        case section(TaskSection)
         case otherLists
+        case folder(TaskFolder)
+        case otherList(TaskList)
         case help
+    }
+
+    private struct Row: Identifiable {
+        let content: Content
+        let drop: TaskDropRow
+        var id: String { drop.id }
+    }
+
+    private enum DisplayRow: Identifiable {
+        case row(Row, index: Int)
+        case gap(TaskDrop)
 
         var id: String {
             switch self {
-            case .heading(let section): "heading:\(section?.id ?? "none")"
-            case .item(let item): "item:\(item.id)"
-            case .target(let listID, let sectionID, _): "target:\(listID):\(sectionID ?? "none")"
-            case .otherLists: "other-lists"
-            case .help: "help"
+            case .row(let row, _): row.id
+            case .gap: "drop-gap"
             }
         }
-
     }
 
     var body: some View {
-        let rows = organizationRows
+        let rows = contentRows
+        let dropRows = rows.map(\.drop)
 
         List {
-            ForEach(rows) { row in
-                Group {
-                    switch row {
-                    case .heading(let section):
-                        if let section {
-                            sectionHeader(section, count: store.state.items(inList: listID, section: section.id).count)
-                        } else {
-                            Text("No Section")
-                                .font(.headline)
-                                .foregroundStyle(.secondary)
-                        }
-                    case .item(let item):
-                        ItemRowView(item: item)
-                    case .target(_, _, let title):
-                        TaskDropRow(title: title)
-                    case .otherLists:
-                        DisclosureGroup("Move to Another List", isExpanded: $showsOtherLists) {}
-                    case .help:
-                        Text("Drag tasks between rows, or onto a drop target to append. Expand other lists before dragging.")
-                            .font(.footnote)
-                            .foregroundStyle(.secondary)
-                    }
-                }
-                // Disabling these rows also blocks drops across them in List.
-                .itemProvider {
-                    if case .item(let item) = row, !item.isPlaceholder {
-                        return OrganizationDrag(kind: .task, id: item.id).itemProvider
-                    }
-                    return nil
-                }
-            }
-            .onMove { offsets, index in
-                guard offsets.count == 1, let source = offsets.first,
-                      rows.indices.contains(source), case .item(let item) = rows[source] else { return }
-                move(item, to: index, in: rows)
-            }
-            .onInsert(of: [.daneOrganization]) { index, providers in
-                OrganizationDrag.receive(providers, store: store) { payload in
-                    guard payload.kind == .task, let item = store.state.item(id: payload.id) else { return }
-                    move(item, to: index, in: rows)
+            ForEach(displayRows(rows)) { display in
+                switch display {
+                case .gap(let gapDrop):
+                    InsertionGap(depth: gapDrop.depth, label: gapLabel(gapDrop))
+                        .listRowSeparator(.hidden)
+                        .onDrop(of: [.daneOrganization], delegate: GapDropDelegate(drop: gapDrop, current: $drop, perform: perform))
+                case .row(let row, let index):
+                    rowView(row)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .contentShape(Rectangle())
+                        .recordsHeight(row.id, in: heights)
+                        .dropHighlight(drop?.highlightedID == row.id)
+                        .onDrop(of: [.daneOrganization], delegate: RowDropDelegate(
+                            preview: { preview(rows: dropRows, index: index, at: $0) },
+                            current: $drop,
+                            perform: perform
+                        ))
                 }
             }
         }
@@ -100,10 +90,12 @@ struct ListContentView: View {
                     } label: {
                         Label("Add Item", systemImage: "plus")
                     }
-                    Button {
-                        isAddingSection = true
-                    } label: {
-                        Label("Add Section", systemImage: "rectangle.stack.badge.plus")
+                    if store.state.list(id: listID)?.isInbox == false {
+                        Button {
+                            isAddingSection = true
+                        } label: {
+                            Label("Add Section", systemImage: "rectangle.stack.badge.plus")
+                        }
                     }
                     Toggle(isOn: $showsCompleted) {
                         Label("Show Completed", systemImage: "checkmark.circle")
@@ -152,56 +144,104 @@ struct ListContentView: View {
         }
     }
 
-    private var organizationRows: [OrganizationRow] {
-        var rows: [OrganizationRow] = [.heading(nil)]
-        rows += store.state.items(inList: listID, section: nil, includeCompleted: showsCompleted).map(OrganizationRow.item)
-        rows.append(.target(listID: listID, sectionID: nil, title: "Drop here — No Section"))
+    // MARK: Rows
+
+    private var contentRows: [Row] {
+        var rows: [Row] = store.state.items(inList: listID, section: nil, includeCompleted: showsCompleted).map(itemRow)
         for section in store.state.sections(inList: listID) {
-            rows.append(.heading(section))
-            if !isCollapsed(section.id) {
-                rows += store.state.items(inList: listID, section: section.id, includeCompleted: showsCompleted).map(OrganizationRow.item)
+            let collapsed = isCollapsed(section.id)
+            rows.append(Row(content: .section(section), drop: TaskDropRow(id: section.id, kind: .section(isCollapsed: collapsed))))
+            if !collapsed {
+                rows += store.state.items(inList: listID, section: section.id, includeCompleted: showsCompleted).map(itemRow)
             }
-            rows.append(.target(listID: listID, sectionID: section.id, title: "Drop here — \(section.name)"))
         }
-        let otherLists = store.state.sortedLists.filter { $0.id != listID }
-        if !otherLists.isEmpty {
-            rows.append(.otherLists)
+        let inbox = store.state.inbox.flatMap { $0.id == listID ? nil : $0 }
+        let groups = store.state.destinationGroups(excluding: listID)
+        if inbox != nil || !groups.isEmpty {
+            rows.append(Row(content: .otherLists, drop: TaskDropRow(id: "other-lists", kind: .inert)))
             if showsOtherLists {
-                rows += otherLists.map { .target(listID: $0.id, sectionID: nil, title: $0.name) }
+                if let inbox {
+                    rows.append(Row(content: .otherList(inbox), drop: TaskDropRow(id: inbox.id, kind: .otherList)))
+                }
+                for group in groups {
+                    if let folder = group.folder {
+                        rows.append(Row(content: .folder(folder), drop: TaskDropRow(id: "folder:\(folder.id)", kind: .inert)))
+                    }
+                    rows += group.lists.map { Row(content: .otherList($0), drop: TaskDropRow(id: $0.id, kind: .otherList)) }
+                }
             }
         }
-        rows.append(.help)
+        rows.append(Row(content: .help, drop: TaskDropRow(id: "help", kind: .inert)))
         return rows
     }
 
-    private func move(_ item: TaskItem, to index: Int, in rows: [OrganizationRow]) {
-        let preceding = rows.prefix(index).last { $0.id != "item:\(item.id)" }
-        let destination: OrganizationRow?
-        if case .target = preceding {
-            destination = preceding
-        } else {
-            destination = rows.dropFirst(index).first { $0.id != "item:\(item.id)" }
+    private func itemRow(_ item: TaskItem) -> Row {
+        Row(content: .item(item), drop: TaskDropRow(id: item.id, kind: .item(sectionID: item.sectionID, isCompleted: item.isCompleted)))
+    }
+
+    private func displayRows(_ rows: [Row]) -> [DisplayRow] {
+        var display = rows.enumerated().map { DisplayRow.row($1, index: $0) }
+        if let drop, let index = drop.gapIndex {
+            display.insert(.gap(drop), at: min(index, display.count))
         }
-        let targetList: String
-        let targetSection: String?
-        var before: String?
-        switch destination {
-        case .item(let target):
-            targetList = target.listID
-            targetSection = target.sectionID
-            before = target.isCompleted == item.isCompleted && !target.isPlaceholder ? target.id : nil
-        case .target(let list, let section, _):
-            targetList = list
-            targetSection = section
-        case .heading(let section):
-            targetList = listID
-            targetSection = section?.id
-            before = store.state.items(inList: listID, section: targetSection, includeCompleted: true)
-                .first { $0.id != item.id && !$0.isPlaceholder && $0.isCompleted == item.isCompleted }?.id
-        default:
-            return
+        return display
+    }
+
+    @ViewBuilder
+    private func rowView(_ row: Row) -> some View {
+        switch row.content {
+        case .item(let item):
+            ItemRowView(item: item)
+                .padding(.leading, item.sectionID == nil ? 0 : OrganizationLayout.indent)
+        case .section(let section):
+            sectionHeader(section, count: store.state.items(inList: listID, section: section.id).count)
+        case .otherLists:
+            DisclosureGroup("Other Lists", isExpanded: $showsOtherLists) {}
+                .accessibilityHint("Shows other lists you can drag tasks onto")
+        case .folder(let folder):
+            Label(folder.name, systemImage: "folder")
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(.secondary)
+        case .otherList(let list):
+            Label { Text(list.name) } icon: { ListIcon(list: list) }
+                .padding(.leading, store.state.effectiveFolderID(of: list) == nil ? 0 : OrganizationLayout.indent)
+                .accessibilityHint("Drop a task here to move it to the end of this list")
+        case .help:
+            Text("Drag a task between rows to place it, or onto a section or list name to add it at the end. An indented gap lands inside a section.")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
         }
-        Task { await store.move(itemID: item.id, toList: targetList, section: targetSection, before: before) }
+    }
+
+    // MARK: Dragging
+
+    private func preview(rows: [TaskDropRow], index: Int, at location: CGPoint) -> TaskDrop? {
+        guard let dragged = OrganizationDragSession.current, dragged.kind == .task,
+              let item = store.state.item(id: dragged.id) else { return nil }
+        let row = rows[index]
+        let zone = DropZone.at(y: location.y, height: heights.height(row.id), allowsMiddle: TaskDropResolver.acceptsInto(row))
+        return TaskDropResolver.resolve(rows: rows, draggingID: item.id, draggingCompleted: item.isCompleted, over: index, zone: zone)
+    }
+
+    private func perform(_ drop: TaskDrop, providers: [NSItemProvider]) {
+        OrganizationDrag.receive(providers, store: store) { payload in
+            guard payload.kind == .task else { return }
+            switch drop.action {
+            case .insert(let sectionID, let before):
+                Task { await store.move(itemID: payload.id, toList: listID, section: sectionID, before: before) }
+            case .appendToSection(let sectionID):
+                Task { await store.move(itemID: payload.id, toList: listID, section: sectionID) }
+            case .appendToList(let otherListID):
+                Task { await store.move(itemID: payload.id, toList: otherListID, section: nil) }
+            }
+        }
+    }
+
+    private func gapLabel(_ drop: TaskDrop) -> String {
+        if case .insert(let sectionID?, _) = drop.action, let section = store.state.section(id: sectionID) {
+            return "Drop in \(section.name)"
+        }
+        return "Drop outside sections"
     }
 
     private func sectionHeader(_ section: TaskSection, count: Int) -> some View {

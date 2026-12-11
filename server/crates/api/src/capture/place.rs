@@ -318,6 +318,7 @@ mod tests {
             name: name.to_owned(),
             color: None,
             icon: None,
+            folder_id: None,
             sort_order: 0,
             created_at,
         };

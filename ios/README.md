@@ -10,7 +10,7 @@ ios/
 ├── Config/Signing.xcconfig  # bundle ID + team placeholders
 ├── DaneTasksKit/            # Swift package: all logic that does not need UIKit
 │   ├── Sources/DaneTasksKit/
-│   │   ├── Models.swift         # lists, sections, items, AppState (JSON = DB column names)
+│   │   ├── Models.swift         # folders, lists, sections, items, AppState (JSON = DB column names)
 │   │   ├── Requests.swift       # request/response bodies (capture, snooze, devices, PATCH)
 │   │   ├── RFC3339.swift        # UTC "Z" timestamps in and out
 │   │   ├── APIClient.swift      # async/await client, injectable HTTPTransport
@@ -19,14 +19,16 @@ ios/
 │   │   ├── ItemSearch.swift     # isolated server search with stale-result guards
 │   │   ├── BadgeUpdater.swift   # serialized absolute icon badge writes
 │   │   ├── NotificationPolicy.swift # permission prompt / registration policy
-│   │   ├── StateQueries.swift   # Inbox, Today, sections, open counts
+│   │   ├── StateQueries.swift   # Inbox, Today, sidebar order, destinations, open counts
+│   │   ├── DropPlacement.swift  # where a drag will land: gaps and highlighted names
+│   │   ├── ReminderConversion.swift # Apple Reminders fields and dates -> import request
 │   │   ├── Notifications.swift  # REMINDER_ACTIONS ids, item_id, "tomorrow 09:00"
 │   │   └── SampleData.swift     # preview data
 │   └── Tests/DaneTasksKitTests/ # fixtures copied from docs/architecture.md
 └── DaneTasks/               # iOS app target
     ├── App/                 # @main app, AppDelegate + notification handling
     ├── Services/            # Keychain, settings, push registration, network monitor
-    ├── Views/               # Inbox, Today, Lists, List Detail, editor, Quick Capture, Settings
+    ├── Views/               # Inbox triage, Today, Lists, List Detail, editor, Quick Capture, Settings, Reminders import
     └── Resources/           # Info.plist, entitlements, asset catalog
 ```
 
@@ -34,12 +36,29 @@ How it works:
 
 - On launch the app shows the cached state from disk at once, then calls `GET /api/state` in the background. It refreshes again whenever the app comes to the foreground and when the network comes back.
 - Checking off and capturing change the screen at once. If the server rejects the change, it is undone and an alert explains why.
-- **Organize tasks and lists:** long-press and drag a task between rows to reorder it, or onto **Drop here** to append to a section or **No Section**. Empty and collapsed sections keep a drop target. Expand **Move to Another List** before dragging to expose other-list targets (moves there are unsectioned). Drag custom lists into order, including below the last list to move one to the end; **Edit** also shows their reorder handles. Context menus offer **Move Up/Down** and tasks retain **Move To** as a non-drag alternative. Inbox stays pinned; Today remains date ordered and does not accept manual reordering.
+- **Folders:** the Lists tab shows Inbox first, then folders and lists in your order. Tap a folder to open or close it (remembered on this iPhone). Use **+** for a new list or folder. Long-press a folder to move, rename, or delete it. Deleting a folder keeps its lists: they move to where the folder was, with all their sections and tasks.
+- **Dragging:** long-press and drag. There are no "Drop here" rows.
+  - Drag **onto a name** to add to the end of it; the name lights up first. A list goes into a folder (even an empty or closed one). A task goes to the end of a section, or, from **Other Lists**, to the end of another list with no section. Folder names in Other Lists are only headings.
+  - Drag **between rows** to place it exactly. A gap opens where it will land. An indented gap means inside the folder or section; a gap lined up with the outer rows means outside it. Below the last list of a folder, move your finger right to stay inside or left to land after the folder. To take a task out of a section, drop it above the first section.
+  - Lift your finger somewhere that isn't a target, or drag off the list, to cancel. Nothing is saved until you drop.
+  - Without dragging, long-press for **Move Up/Down**, **Move to Folder** (lists), and **Move To** (tasks). VoiceOver lists the same moves as actions. Today stays sorted by date and can't be reordered.
+- **Inbox triage:** Inbox is one queue with no sections, and is the same screen in the Inbox tab and the Lists tab. Tap a task's **title** to rename it. Tap the **rest of the row** to choose a list, grouped by folder; if the list has sections, choose one or **No Section**. The task stays in Inbox until the server saves the move. If saving fails, the sheet stays open with the error, and **Cancel** leaves the task as it was. The checkbox and swipe actions still complete and delete. Other lists and Today keep the full editor.
 - Organization saves sequential `PATCH` requests, using the same negative ranks as the web app, and displays confirmed writes. Open and completed tasks are ordered independently; placeholders cannot be dragged. Other edits wait for an in-flight organization save. On partial failure an alert explains the error and the app reloads the server state; if that reload fails, refresh successfully before organizing again. Moves/reordering are not queued offline, and pending offline changes must sync first.
 - If the server can't be reached, `complete`, `snooze`, and `capture` wait in a small outbox saved to disk. They are sent in order on the next refresh. Replay stops at the first network or server error and tries again later. Entries the server rejects for good (for example `404` for a deleted item) are dropped so the queue can't get stuck.
 - The server URL is stored in `UserDefaults`. The API token is stored only in the Keychain (this device only, readable after first unlock so Lock Screen buttons work).
 - **Search** queries `GET /api/items?q=…` across every list, preserving server order (open first, then completed in the last 30 days). It matches one literal substring in titles or notes, ASCII case-insensitively. Results show notes and completion status; they are read-only and never replace the full cached snapshot. Clearing the field exits search; failures are shown with Retry.
 - The icon badge is an absolute count of open tasks due before tomorrow (overdue + due today), ignoring reminders and completed/undated tasks. A full refresh establishes the count; cached launch data never overwrites it. Local changes and queued offline actions update that count, including clearing it at zero. Foreground pushes refresh full state without applying their potentially stale badge. The app uses the device's local day; **keep its timezone aligned with server `DEFAULT_TIMEZONE`** for matching day boundaries. Badge-write errors appear as alerts.
+
+## Import from Apple Reminders
+
+**Settings → Import from Apple Reminders…** copies the open reminders from one Apple Reminders list into Inbox, once.
+
+- The app asks for Reminders access only when you start an import. Then you choose a list. If two lists have the same name, the account name is shown under each.
+- Before anything is copied, the screen explains what will happen. Copied: title, notes, due date, and priority. A due time is kept; a reminder with a date but no time is due at 9 AM in its own timezone (or the iPhone's timezone if it has none). Untitled reminders become "Untitled Reminder".
+- Not copied: completed reminders, repeats, subtask nesting (subtasks may arrive as separate tasks), attachments, location alerts, and alerts. Tasks doesn't set notifications for imported tasks and never changes anything in Apple Reminders.
+- It needs a live connection to the server; nothing is queued offline. It sends up to 100 reminders at a time and shows progress, then how many were added and skipped. If something fails, it stops, says what happened and what was already saved, and offers **Try Again**, which is safe to use.
+- Running it again skips reminders this iPhone already copied, even if you later moved, completed, or deleted the task. The server remembers each reminder by this app install's ID and the reminder's ID from Apple. Those IDs can change after an iCloud resync, after reinstalling the app, or on another device; then the same reminder can be copied again.
+- The messages tell apart: no access to Reminders (with a link to iOS Settings), a list with nothing to import, a problem reading reminders, and a server or connection problem.
 
 ## Generate the Xcode project
 
@@ -96,7 +115,9 @@ Notification buttons (`Complete`, `Snooze 1 Hour`, `Tomorrow 9 AM`) run in the b
 
 The tests cover the `DaneTasksKit` package: JSON fixtures, API/query encoding and errors, search cancellation and stale responses, notification permission policy, badge date boundaries and serialized writes, optimistic/offline badge updates and refresh races, outbox replay, and "tomorrow 09:00" date math. Organization tests cover saved task/list order, cross-list and section moves, completed-task grouping, overlapping edits, and recovery after partial saves.
 
-These package tests exercise ordering logic, not native drag gestures. Before release, check task/list dragging and drops into empty/collapsed sections and other lists on a device.
+They also cover folders (old caches without folders, mixed order, moves into/out of/between folders, folder delete), where drops land (`DropPlacement.swift`), Inbox triage (title-only edits, moves that wait for the server, stale destinations, failed saves), and Reminders import (date and field conversion, batches, repeat imports, retry after a failure).
+
+These package tests exercise ordering logic, not native drag gestures. Before release, on a device check: dragging tasks, lists, and folders, including gaps at folder and section edges and cancelling a drag; Inbox triage; and the Reminders permission prompt and a repeat import, using a test list.
 
 In Xcode, select the **DaneTasks** scheme and press ⌘U (it runs the package tests). Or open `ios/DaneTasksKit/Package.swift` on its own and press ⌘U.
 

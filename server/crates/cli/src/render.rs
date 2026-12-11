@@ -224,9 +224,54 @@ impl<'a> View<'a> {
         self.sorted_lists().map(|list| list.name.as_str()).collect()
     }
 
+    /// Lists in sidebar order, without folder names: each folder's lists appear, in their
+    /// own order, where the folder sits among the top-level lists.
     fn sorted_lists(&self) -> impl Iterator<Item = &'a List> {
-        let mut lists: Vec<&List> = self.state.lists.iter().collect();
-        lists.sort_by_key(|list| (list.sort_order, list.created_at));
+        let state = self.state;
+        let in_folder = |list: &'a List| -> Option<&'a dane_tasks_shared::FolderId> {
+            list.folder_id
+                .as_ref()
+                .filter(|id| state.folders.iter().any(|folder| folder.id == **id))
+        };
+
+        // (rank, created, id, folder) for each top-level entry; `folder` is None for a list.
+        let mut top: Vec<_> = state
+            .folders
+            .iter()
+            .map(|folder| {
+                (
+                    folder.sort_order,
+                    folder.created_at,
+                    folder.id.as_str(),
+                    Some(&folder.id),
+                )
+            })
+            .chain(
+                state
+                    .lists
+                    .iter()
+                    .filter(|list| in_folder(list).is_none())
+                    .map(|list| (list.sort_order, list.created_at, list.id.as_str(), None)),
+            )
+            .collect();
+        top.sort_by_key(|(rank, created, id, _)| (*rank, *created, *id));
+
+        let mut lists: Vec<&'a List> = Vec::with_capacity(state.lists.len());
+        for (_, _, id, folder) in top {
+            match folder {
+                None => lists.extend(state.lists.iter().filter(|list| list.id.as_str() == id)),
+                Some(folder_id) => {
+                    let mut members: Vec<&'a List> = state
+                        .lists
+                        .iter()
+                        .filter(|list| in_folder(list) == Some(folder_id))
+                        .collect();
+                    members
+                        .sort_by_key(|list| (list.sort_order, list.created_at, list.id.as_str()));
+                    lists.extend(members);
+                }
+            }
+        }
         lists.into_iter()
     }
 
@@ -284,7 +329,9 @@ fn table(headers: &[&str]) -> Table {
 mod tests {
     use chrono::{DateTime, Utc};
 
-    use dane_tasks_shared::{Item, List, ListId, Priority, Section, StateResponse, Timestamp};
+    use dane_tasks_shared::{
+        Folder, FolderId, Item, List, ListId, Priority, Section, StateResponse, Timestamp,
+    };
 
     use super::{Place, View};
     use crate::short_id::tests::item;
@@ -302,6 +349,7 @@ mod tests {
             name: name.to_owned(),
             color: None,
             icon: None,
+            folder_id: None,
             sort_order,
             created_at: at(NOW),
         }
@@ -335,6 +383,7 @@ mod tests {
         urgent.priority = Priority::HIGH;
 
         StateResponse {
+            folders: Vec::new(),
             lists: vec![list("groceries", "Groceries", 1), list("inbox", "Inbox", 0)],
             sections: vec![Section {
                 id: "dairy".to_owned().into(),
@@ -442,6 +491,33 @@ mod tests {
              |-----------+------|\n\
              | Groceries | 1    |\n\
              +-----------+------+\n"
+        );
+    }
+
+    #[test]
+    fn lists_stay_flat_with_folder_lists_at_the_folder_position() {
+        let folder_id = FolderId::from("home".to_owned());
+        let mut state = state();
+        state.folders = vec![Folder {
+            id: folder_id.clone(),
+            name: "Home".to_owned(),
+            sort_order: 1,
+            created_at: at(NOW),
+        }];
+        let in_folder = |id: &str, name: &str, sort_order| List {
+            folder_id: Some(folder_id.clone()),
+            ..list(id, name, sort_order)
+        };
+        state.lists.extend([
+            in_folder("b", "Chores", 5),
+            in_folder("a", "Bills", -9),
+            list("z", "Zeta", 2),
+        ]);
+        let now: DateTime<Utc> = NOW.parse().expect("valid time");
+        let view = View::new(&state, chrono_tz::America::Los_Angeles, now);
+        assert_eq!(
+            view.list_names(),
+            ["Inbox", "Groceries", "Bills", "Chores", "Zeta"]
         );
     }
 

@@ -9,6 +9,8 @@ struct ItemRowView: View {
     let item: TaskItem
     /// Shows the list name, for screens that mix lists (Today).
     var showsList = false
+    /// Inbox triage: the title edits the title, the rest of the row picks a destination.
+    var triage: TriageActions?
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 12) {
@@ -30,9 +32,7 @@ struct ItemRowView: View {
                             .fontWeight(.bold)
                             .foregroundStyle(.orange)
                     }
-                    Text(item.title)
-                        .strikethrough(item.isCompleted)
-                        .foregroundStyle(item.isCompleted ? Color.secondary : Color.primary)
+                    titleText
                 }
                 if !item.notes.isEmpty {
                     Text(item.notes)
@@ -46,7 +46,19 @@ struct ItemRowView: View {
         }
         .contentShape(Rectangle())
         .onTapGesture {
-            router.editingItem = ItemRoute(id: item.id)
+            guard !item.isPlaceholder || triage == nil else { return }
+            if let triage {
+                triage.chooseDestination(item)
+            } else {
+                router.editingItem = ItemRoute(id: item.id)
+            }
+        }
+        .accessibilityAction(named: triage == nil ? "Edit" : "Move to a List") {
+            if let triage {
+                triage.chooseDestination(item)
+            } else {
+                router.editingItem = ItemRoute(id: item.id)
+            }
         }
         .swipeActions(edge: .leading, allowsFullSwipe: true) {
             if !item.isPlaceholder {
@@ -103,6 +115,21 @@ struct ItemRowView: View {
         .taskDragSource(item)
     }
 
+    @ViewBuilder
+    private var titleText: some View {
+        let text = Text(item.title)
+            .strikethrough(item.isCompleted)
+            .foregroundStyle(item.isCompleted ? Color.secondary : Color.primary)
+        if let triage, !item.isPlaceholder {
+            text
+                .onTapGesture { triage.editTitle(item) }
+                .accessibilityAddTraits(.isButton)
+                .accessibilityHint("Edits the title")
+        } else {
+            text
+        }
+    }
+
     private func stepTarget(_ direction: Int) -> TaskItem? {
         let group = store.state.items(inList: item.listID, section: item.sectionID, includeCompleted: true)
             .filter { $0.isCompleted == item.isCompleted && !$0.isPlaceholder }
@@ -154,6 +181,7 @@ struct ItemRowView: View {
     }
 
     /// Move to another section of this list, or to another list (unsectioned).
+    /// Other lists are grouped by folder, in sidebar order.
     private var moveMenu: some View {
         Menu {
             let sections = store.state.sections(inList: item.listID)
@@ -169,9 +197,14 @@ struct ItemRowView: View {
                     }
                 }
             }
-            Section("Other Lists") {
-                ForEach(store.state.sortedLists.filter { $0.id != item.listID }) { list in
-                    Button(list.name) { move(toList: list.id, section: nil) }
+            if let inbox = store.state.inbox, inbox.id != item.listID {
+                Button(inbox.name) { move(toList: inbox.id, section: nil) }
+            }
+            ForEach(store.state.destinationGroups(excluding: item.listID)) { group in
+                Section(group.folder?.name ?? "Lists") {
+                    ForEach(group.lists) { list in
+                        Button(list.name) { move(toList: list.id, section: nil) }
+                    }
                 }
             }
         } label: {
@@ -182,6 +215,12 @@ struct ItemRowView: View {
     private func move(toList listID: String, section sectionID: String?) {
         Task { await store.move(itemID: item.id, toList: listID, section: sectionID) }
     }
+}
+
+/// What tapping a row does on the Inbox triage screen.
+struct TriageActions {
+    var editTitle: (TaskItem) -> Void
+    var chooseDestination: (TaskItem) -> Void
 }
 
 #Preview {

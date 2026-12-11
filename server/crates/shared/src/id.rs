@@ -45,3 +45,8 @@ id_type!(
     /// ID of an item. The server creates these as ULID strings.
     ItemId
 );
+
+id_type!(
+    /// ID of a list folder. The server creates these as ULID strings.
+    FolderId
+);

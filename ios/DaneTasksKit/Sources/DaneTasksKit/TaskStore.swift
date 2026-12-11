@@ -301,31 +301,232 @@ public final class TaskStore {
         }
     }
 
-    /// Only custom lists participate; Inbox is pinned independently of its rank.
+    /// Moves a list within its current group (its folder, or the top level).
     public func reorderList(id: String, before beforeID: String? = nil) async {
-        let lists = state.sortedLists.filter { !$0.isInbox }
-        guard lists.contains(where: { $0.id == id }) else {
+        guard let list = state.list(id: id), !list.isInbox else {
             alertMessage = "Only custom lists can be reordered."
             return
         }
+        await moveList(id: id, toFolder: state.effectiveFolderID(of: list), before: beforeID)
+    }
+
+    /// Moves a custom list into a folder (or to the top level when `folderID`
+    /// is nil), before `beforeID` or at the end. At the top level `beforeID`
+    /// can be a folder or a list. Inbox stays pinned and is never in a folder.
+    public func moveList(id: String, toFolder folderID: String?, before beforeID: String? = nil) async {
+        guard let list = state.list(id: id), !list.isInbox else {
+            alertMessage = "Only custom lists can be moved."
+            return
+        }
+        guard folderID == nil || state.folder(id: folderID!) != nil else {
+            alertMessage = OrganizationError.missingDestination.localizedDescription
+            return
+        }
+        let ids = folderID.map { state.lists(inFolder: $0).map(\.id) } ?? state.sidebarEntries.map(\.entityID)
         do {
-            let ids = lists.map(\.id)
             let next = try Organization.inserting(id, into: ids, before: beforeID)
-            guard next != ids else { return }
+            let changesFolder = state.effectiveFolderID(of: list) != folderID
+            guard next != ids || changesFolder else { return }
             await organize {
-                for (index, id) in next.enumerated() {
-                    let rank = index - next.count
-                    guard self.state.list(id: id)?.sortOrder != rank else { continue }
-                    let saved = try await self.api.updateList(id: id, ListUpdate(sortOrder: rank))
-                    self.mutateState { state in
-                        guard let index = state.lists.firstIndex(where: { $0.id == id }) else { return }
-                        state.lists[index].sortOrder = saved.sortOrder
-                    }
-                }
+                try await self.saveOrder(next, movingList: id, toFolder: folderID)
             }
         } catch {
             alertMessage = Self.message(for: error)
         }
+    }
+
+    /// Moves a folder among the top-level folders and lists.
+    public func moveFolder(id: String, before beforeID: String? = nil) async {
+        guard state.folder(id: id) != nil else {
+            alertMessage = OrganizationError.missingDestination.localizedDescription
+            return
+        }
+        let ids = state.sidebarEntries.map(\.entityID)
+        do {
+            let next = try Organization.inserting(id, into: ids, before: beforeID)
+            guard next != ids else { return }
+            await organize {
+                try await self.saveOrder(next, movingList: nil, toFolder: nil)
+            }
+        } catch {
+            alertMessage = Self.message(for: error)
+        }
+    }
+
+    /// Saves `ids` (folders and lists in one group) as ranks `index - count`,
+    /// one PATCH per changed row, and moves `movingList` into `folderID`.
+    private func saveOrder(_ ids: [String], movingList: String?, toFolder folderID: String?) async throws {
+        for (index, id) in ids.enumerated() {
+            let rank = index - ids.count
+            if let folder = state.folder(id: id) {
+                guard folder.sortOrder != rank else { continue }
+                let saved = try await api.updateFolder(id: id, FolderUpdate(sortOrder: rank))
+                mutateState { state in
+                    guard let index = state.folders.firstIndex(where: { $0.id == id }) else { return }
+                    state.folders[index].sortOrder = saved.sortOrder
+                }
+                continue
+            }
+            guard let current = state.list(id: id) else { throw OrganizationError.missingDestination }
+            let changesFolder = id == movingList && state.effectiveFolderID(of: current) != folderID
+            guard current.sortOrder != rank || changesFolder else { continue }
+            let update = ListUpdate(sortOrder: rank, folderID: changesFolder ? NullableChange(folderID) : .unchanged)
+            let saved = try await api.updateList(id: id, update)
+            mutateState { state in
+                guard let index = state.lists.firstIndex(where: { $0.id == id }) else { return }
+                state.lists[index].sortOrder = saved.sortOrder
+                state.lists[index].folderID = saved.folderID
+            }
+        }
+    }
+
+    // MARK: - Inbox triage (confirmed before the task leaves the Inbox)
+
+    /// Changes only the title. Returns an error message, or nil once saved.
+    public func saveTitle(itemID: String, title: String) async -> String? {
+        await waitForOrganization()
+        let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return "Enter a title." }
+        guard let item = state.item(id: itemID) else { return OrganizationError.missingDestination.localizedDescription }
+        guard !item.isPlaceholder else { return "This item is still waiting to sync." }
+        guard trimmed != item.title else { return nil }
+        beginWrite()
+        defer { endWrite() }
+        do {
+            let saved = try await api.updateItem(id: itemID, ItemUpdate(title: trimmed))
+            mutateState { $0.upsert(saved) }
+            return nil
+        } catch {
+            return Self.message(for: error)
+        }
+    }
+
+    /// Moves a task to the end of a list (and section, if given). The task
+    /// stays where it is until the server confirms. Returns an error message,
+    /// or nil once saved.
+    public func moveToDestination(itemID: String, listID: String, sectionID: String?) async -> String? {
+        await waitForOrganization()
+        guard let item = state.item(id: itemID) else { return OrganizationError.missingDestination.localizedDescription }
+        guard !item.isPlaceholder else { return "This item is still waiting to sync." }
+        guard let list = state.list(id: listID),
+              sectionID == nil || state.section(id: sectionID!)?.listID == listID,
+              !(list.isInbox && sectionID != nil) else {
+            return OrganizationError.missingDestination.localizedDescription
+        }
+        let group = state.items(inList: listID, section: sectionID, includeCompleted: true).filter { $0.id != itemID }
+        let rank = (group.map(\.sortOrder).max() ?? -1) + 1
+        beginWrite()
+        defer { endWrite() }
+        do {
+            let saved = try await api.updateItem(
+                id: itemID,
+                ItemUpdate(listID: listID, sectionID: NullableChange(sectionID), sortOrder: rank)
+            )
+            mutateState { $0.upsert(saved) }
+            return nil
+        } catch {
+            return Self.message(for: error)
+        }
+    }
+
+    // MARK: - Folders
+
+    @discardableResult
+    public func createFolder(name: String) async -> TaskFolder? {
+        await waitForOrganization()
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        beginWrite()
+        defer { endWrite() }
+        do {
+            let folder = try await api.createFolder(NewFolder(name: trimmed, sortOrder: nextTopLevelOrder))
+            mutateState { $0.folders.append(folder) }
+            return folder
+        } catch {
+            alertMessage = Self.message(for: error)
+            return nil
+        }
+    }
+
+    public func renameFolder(id: String, to name: String) async {
+        await waitForOrganization()
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, let index = state.folders.firstIndex(where: { $0.id == id }) else { return }
+        beginWrite()
+        defer { endWrite() }
+        let previous = state.folders[index]
+        mutateState { $0.folders[index].name = trimmed }
+        do {
+            let saved = try await api.updateFolder(id: id, FolderUpdate(name: trimmed))
+            replaceFolder(saved)
+        } catch {
+            replaceFolder(previous)
+            alertMessage = Self.message(for: error)
+        }
+    }
+
+    /// Deletes a folder. Its lists take the folder's place at the top level,
+    /// in the same order, with all their contents (server rule).
+    public func deleteFolder(id: String) async {
+        await waitForOrganization()
+        guard state.folder(id: id) != nil else { return }
+        beginWrite()
+        do {
+            try await api.deleteFolder(id: id)
+        } catch APIError.server(status: 404, _, _) {
+            // Already gone on the server.
+        } catch {
+            endWrite()
+            alertMessage = Self.message(for: error)
+            return
+        }
+        mutateState { $0.removeFolderKeepingLists(id: id) }
+        endWrite()
+        await refresh()
+    }
+
+    // MARK: - Apple Reminders import
+
+    /// Sends reminders in batches of `ImportRemindersRequest.maxReminders`.
+    /// Needs a live connection. Stops at the first failure; batches already
+    /// sent stay saved, and a retry with the same IDs skips them. Refreshes
+    /// state (and the badge) when it ends.
+    public func importReminders(
+        _ reminders: [ImportedReminder],
+        installationID: String,
+        onProgress: (ReminderImportProgress) -> Void = { _ in }
+    ) async throws -> ReminderImportProgress {
+        await waitForOrganization()
+        var progress = ReminderImportProgress(total: reminders.count)
+        onProgress(progress)
+        do {
+            _ = try await api.health()
+        } catch {
+            throw ReminderImportFailure(progress: progress, message: "Could not reach the server. \(Self.message(for: error))")
+        }
+        var start = 0
+        while start < reminders.count {
+            let batch = Array(reminders[start..<min(start + ImportRemindersRequest.maxReminders, reminders.count)])
+            do {
+                let response = try await api.importReminders(
+                    ImportRemindersRequest(installationID: installationID, reminders: batch)
+                )
+                progress.sent += batch.count
+                progress.imported += response.imported
+                progress.skipped += response.skipped
+                mutateState { state in
+                    for item in response.items { state.upsert(item) }
+                }
+                onProgress(progress)
+            } catch {
+                // Earlier batches are saved; show them.
+                await refresh()
+                throw ReminderImportFailure(progress: progress, message: Self.message(for: error))
+            }
+            start += batch.count
+        }
+        await refresh()
+        return progress
     }
 
     private func organize(_ work: () async throws -> Void) async {
@@ -434,9 +635,8 @@ public final class TaskStore {
         guard !trimmed.isEmpty else { return nil }
         beginWrite()
         defer { endWrite() }
-        let nextOrder = (state.lists.map(\.sortOrder).max() ?? 0) + 1
         do {
-            let list = try await api.createList(NewList(name: trimmed, sortOrder: nextOrder))
+            let list = try await api.createList(NewList(name: trimmed, sortOrder: nextTopLevelOrder))
             mutateState { $0.lists.append(list) }
             return list
         } catch {
@@ -661,6 +861,19 @@ public final class TaskStore {
     private func endWrite() {
         activeWrites -= 1
         revision &+= 1
+    }
+
+    /// One past the last folder or top-level list, so a new one shows last.
+    private var nextTopLevelOrder: Int {
+        (state.sidebarEntries.map(\.rank.sortOrder).max() ?? 0) + 1
+    }
+
+    private func replaceFolder(_ folder: TaskFolder) {
+        mutateState { state in
+            if let index = state.folders.firstIndex(where: { $0.id == folder.id }) {
+                state.folders[index] = folder
+            }
+        }
     }
 
     private func replaceSection(_ section: TaskSection) {

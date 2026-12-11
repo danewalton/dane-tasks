@@ -7,6 +7,27 @@ import Foundation
 // little lenient: nullable fields may be missing, and fields with a database
 // default (`notes`, `priority`, `sort_order`) fall back to that default.
 
+/// One level of grouping for custom lists. Folders share the top-level order with lists.
+public struct TaskFolder: Codable, Hashable, Identifiable, Sendable {
+    public var id: String
+    public var name: String
+    public var sortOrder: Int
+    public var createdAt: Date
+
+    public init(id: String, name: String, sortOrder: Int = 0, createdAt: Date) {
+        self.id = id
+        self.name = name
+        self.sortOrder = sortOrder
+        self.createdAt = createdAt
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case id, name
+        case sortOrder = "sort_order"
+        case createdAt = "created_at"
+    }
+}
+
 public struct TaskList: Codable, Hashable, Identifiable, Sendable {
     public var id: String
     public var name: String
@@ -14,20 +35,32 @@ public struct TaskList: Codable, Hashable, Identifiable, Sendable {
     public var icon: String?
     public var sortOrder: Int
     public var createdAt: Date
+    /// The folder holding this list, or nil at the top level. Missing in old caches.
+    public var folderID: String?
 
-    public init(id: String, name: String, color: String? = nil, icon: String? = nil, sortOrder: Int = 0, createdAt: Date) {
+    public init(
+        id: String,
+        name: String,
+        color: String? = nil,
+        icon: String? = nil,
+        sortOrder: Int = 0,
+        createdAt: Date,
+        folderID: String? = nil
+    ) {
         self.id = id
         self.name = name
         self.color = color
         self.icon = icon
         self.sortOrder = sortOrder
         self.createdAt = createdAt
+        self.folderID = folderID
     }
 
     enum CodingKeys: String, CodingKey {
         case id, name, color, icon
         case sortOrder = "sort_order"
         case createdAt = "created_at"
+        case folderID = "folder_id"
     }
 
     public init(from decoder: Decoder) throws {
@@ -38,6 +71,7 @@ public struct TaskList: Codable, Hashable, Identifiable, Sendable {
         icon = try c.decodeIfPresent(String.self, forKey: .icon)
         sortOrder = try c.decodeIfPresent(Int.self, forKey: .sortOrder) ?? 0
         createdAt = try c.decode(Date.self, forKey: .createdAt)
+        folderID = try c.decodeIfPresent(String.self, forKey: .folderID)
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -48,6 +82,7 @@ public struct TaskList: Codable, Hashable, Identifiable, Sendable {
         try c.encode(icon, forKey: .icon)
         try c.encode(sortOrder, forKey: .sortOrder)
         try c.encode(createdAt, forKey: .createdAt)
+        try c.encode(folderID, forKey: .folderID)
     }
 
     /// The server seeds a list named `Inbox` that cannot be deleted.
@@ -222,12 +257,20 @@ public enum Priority: Int, CaseIterable, Identifiable, Sendable {
 
 /// Response of `GET /api/state`, also the shape of the on-disk cache.
 public struct AppState: Codable, Hashable, Sendable {
+    public var folders: [TaskFolder]
     public var lists: [TaskList]
     public var sections: [TaskSection]
     public var items: [TaskItem]
     public var serverTime: Date
 
-    public init(lists: [TaskList] = [], sections: [TaskSection] = [], items: [TaskItem] = [], serverTime: Date) {
+    public init(
+        folders: [TaskFolder] = [],
+        lists: [TaskList] = [],
+        sections: [TaskSection] = [],
+        items: [TaskItem] = [],
+        serverTime: Date
+    ) {
+        self.folders = folders
         self.lists = lists
         self.sections = sections
         self.items = items
@@ -237,7 +280,17 @@ public struct AppState: Codable, Hashable, Sendable {
     public static let empty = AppState(serverTime: Date(timeIntervalSince1970: 0))
 
     enum CodingKeys: String, CodingKey {
-        case lists, sections, items
+        case folders, lists, sections, items
         case serverTime = "server_time"
+    }
+
+    /// Caches and servers from before folders have no `folders` key.
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        folders = try c.decodeIfPresent([TaskFolder].self, forKey: .folders) ?? []
+        lists = try c.decode([TaskList].self, forKey: .lists)
+        sections = try c.decode([TaskSection].self, forKey: .sections)
+        items = try c.decode([TaskItem].self, forKey: .items)
+        serverTime = try c.decode(Date.self, forKey: .serverTime)
     }
 }

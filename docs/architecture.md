@@ -16,13 +16,21 @@ All components build against the schema, HTTP API, and APNs payloads defined her
 PRAGMA journal_mode = WAL;
 PRAGMA foreign_keys = ON;
 
+CREATE TABLE folders (
+  id          TEXT PRIMARY KEY,              -- ULID
+  name        TEXT NOT NULL UNIQUE,
+  sort_order  INTEGER NOT NULL DEFAULT 0,    -- shared with top-level lists
+  created_at  TEXT NOT NULL
+);
+
 CREATE TABLE lists (
   id          TEXT PRIMARY KEY,              -- ULID
   name        TEXT NOT NULL UNIQUE,
   color       TEXT,                          -- optional hex or semantic name
   icon        TEXT,                          -- optional SF Symbol name
-  sort_order  INTEGER NOT NULL DEFAULT 0,
-  created_at  TEXT NOT NULL
+  sort_order  INTEGER NOT NULL DEFAULT 0,    -- top-level rank, or rank inside its folder
+  created_at  TEXT NOT NULL,
+  folder_id   TEXT REFERENCES folders(id) ON DELETE SET NULL  -- NULL = top level
 );
 
 CREATE TABLE sections (
@@ -51,18 +59,31 @@ CREATE TABLE items (
   updated_at   TEXT NOT NULL
 );
 
+CREATE TABLE reminder_imports (
+  installation_id TEXT NOT NULL,             -- iOS app installation that read the reminder
+  external_id     TEXT NOT NULL,             -- Apple Reminders item ID
+  item_id         TEXT NOT NULL,             -- task created; not a foreign key, so the record outlives it
+  imported_at     TEXT NOT NULL,
+  PRIMARY KEY (installation_id, external_id)
+);
+
 CREATE TABLE device_tokens (
   token        TEXT PRIMARY KEY,
   environment  TEXT NOT NULL CHECK (environment IN ('sandbox', 'production')),
   updated_at   TEXT NOT NULL
 );
 
+CREATE INDEX idx_lists_folder ON lists(folder_id, sort_order);
 CREATE INDEX idx_items_list_section ON items(list_id, section_id, sort_order);
 CREATE INDEX idx_items_due_notify ON items(remind_at)
   WHERE completed_at IS NULL AND notified_at IS NULL AND remind_at IS NOT NULL;
 ```
 
 Default seeded list on first boot: `Inbox` (`sort_order = 0`).
+
+Folders are one level deep: a folder holds lists, never other folders. Folders and lists with `folder_id = NULL` share one top-level `sort_order` sequence, so they can be mixed in any order. Lists in a folder have their own sequence. Equal ranks are ordered by `created_at`, then `id`. The `Inbox` is pinned first in every client, is never in a folder, and has no sections: it is one flat queue.
+
+Migrations are the `.sql` files in `server/crates/api/migrations`, applied in file-name order at startup. `20261211120000_folders_and_flat_inbox.sql` adds folders and removes every `Inbox` section; the Inbox tasks in those sections, open or completed, stay in the Inbox with `section_id = NULL` and their `sort_order` unchanged. `20261211130000_reminder_imports.sql` adds the import history.
 
 The server sets `journal_mode = WAL`, `foreign_keys = ON`, `synchronous = NORMAL`, and `busy_timeout = 5000` on every connection, so the migration files leave out the `PRAGMA` lines. Every timestamp column holds UTC text in exactly the form `YYYY-MM-DDTHH:MM:SSZ`, so comparing two timestamps as text in SQL (for example `remind_at <= ?`) gives time order.
 
@@ -72,7 +93,7 @@ All `/api/*` routes require `Authorization: Bearer <API_TOKEN>` (except webhook 
 
 ### JSON Conventions
 
-- List, section, and item objects use the same `snake_case` field names as their table columns in section 2. Nullable columns are sent as `null`, not left out.
+- Folder, list, section, and item objects use the same `snake_case` field names as their table columns in section 2. Nullable columns are sent as `null`, not left out. Clients should treat a missing `folder_id` or `folders` (from a server older than folders) as `null` or empty.
 - Timestamps in responses are UTC strings in the form `YYYY-MM-DDTHH:MM:SSZ`. Requests may send any RFC 3339 timestamp (for example `2026-12-10T09:00:00-08:00`); the server converts it to UTC before storing it.
 - Create, update, `/complete`, and `/snooze` endpoints return the full object that was created or changed.
 - In a `PATCH` body, a field that is left out keeps its value. For nullable fields, `null` clears the value.
@@ -111,7 +132,13 @@ All `/api/*` routes require `Authorization: Bearer <API_TOKEN>` (except webhook 
 
 - `GET /app` → `200` static HTML page for viewing and managing tasks: capture, Inbox/Today/list views, complete, snooze, edit, move, and delete items, and create, rename, and delete lists and sections. Like `/quick-add`, it is unauthenticated, holds no secrets, uses the same `localStorage` token, and only calls the `/api/*` routes above. Loading it never changes data.
 - List views use saved `sort_order` within each section, with open tasks before completed tasks. Today stays sorted by due time (or reminder time when no due time is set). Equal ranks use creation time, then id. Reordering assigns negative ranks so newly created tasks, whose default rank is zero, follow manually arranged tasks.
-- Browser drag-and-drop and non-drag move controls use the existing item/list PATCH endpoints. Tasks can move between sections or onto sidebar lists; sidebar drops explicitly clear `section_id`. Neither moving nor reordering changes completion, due times, or reminders. Custom lists can be reordered; Inbox and Today remain pinned in browser navigation. There are no additional workflow statuses or board columns.
+- Browser drag-and-drop and non-drag move controls use the existing item, list, and folder PATCH endpoints. Neither moving nor reordering changes completion, due times, or reminders. Inbox and Today stay pinned at the top of the sidebar. Below them, folders and lists share one order, and a folder's lists are shown indented under it. Folders can be collapsed (remembered in this browser only). There are no additional workflow statuses or board columns.
+- Dragging works the same way on the browser and iOS. There are no "Drop here" rows:
+  - **Onto a name:** the name is highlighted. A task dropped on a list name goes to the end of that list, outside any section. A task dropped on a section name goes to the end of that section. A list dropped on a folder name goes to the end of that folder, even when the folder is empty or collapsed. Tasks can't be dropped on folders or Today, and folders can't go inside folders.
+  - **Between rows:** the rows move apart to show exactly where the item will land. An indented gap means inside the section or folder; a gap lined up with the outer rows means outside it. Below the last task of a section or the last list of a folder, moving the pointer (or finger) left or right switches between the two.
+  - Letting go somewhere else, pressing Escape, or cancelling the drag clears the preview and saves nothing. Only a drop saves.
+  - Inbox is one flat queue, so its tasks only show gaps between rows.
+- Without dragging, the options menus offer Move up/down, Move to folder, and Move to list/section. These work with a keyboard, touch, and screen readers.
 - Multi-object order saves send changed fields in sequential PATCH requests, not one transaction. The browser prevents overlapping edits while saving and reloads state after success or failure. A failure can leave earlier PATCH requests saved; the page reports this rather than claiming rollback. If state cannot be reloaded, writes stay blocked until a successful refresh.
 
 ### Full State Snapshot (iOS Launch / Refresh)
@@ -121,6 +148,7 @@ All `/api/*` routes require `Authorization: Bearer <API_TOKEN>` (except webhook 
   - Response `200`:
     ```json
     {
+      "folders": [],
       "lists": [],
       "sections": [],
       "items": [],
@@ -152,12 +180,17 @@ All `/api/*` routes require `Authorization: Bearer <API_TOKEN>` (except webhook 
   - Blank `text` returns `400`. An unknown or missing `timezone` falls back to `DEFAULT_TIMEZONE`.
   - Every item stores the original `text` in `raw_input`. An unknown list name puts the item in `Inbox` with no section. A known list with an unknown section keeps the list with `section_id = null`.
 
-### Lists & Sections
+### Folders, Lists & Sections
 
-- `POST /api/lists` — `{ name, color?, icon?, sort_order? }` → `201`
-- `PATCH /api/lists/:id` — partial update of `name`, `color`, `icon`, `sort_order` → `200`. Renaming `Inbox` returns `400`, because capture finds it by name.
+- `POST /api/folders` — `{ name, sort_order? }` → `201`
+- `PATCH /api/folders/:id` — partial update of `name`, `sort_order` → `200`
+- `DELETE /api/folders/:id` → `204`. The folder's lists are kept, with all their sections and tasks. In one transaction they move to the top level, in their order inside the folder, at the folder's former position. Every top-level folder and list (except `Inbox`) is then ranked `index - count`.
+- Folder names are unique. A duplicate returns `409`.
+- Whether a folder is expanded or collapsed is saved on each device, not on the server.
+- `POST /api/lists` — `{ name, color?, icon?, folder_id?, sort_order? }` → `201`
+- `PATCH /api/lists/:id` — partial update of `name`, `color`, `icon`, `folder_id`, `sort_order` → `200`. Renaming `Inbox` returns `400`, because capture finds it by name. `folder_id: null` moves a list to the top level. Putting `Inbox` in a folder returns `400`. An unknown `folder_id` returns `404`.
 - `DELETE /api/lists/:id` — deletes list (cannot delete `Inbox`, returns `400`) → `204`
-- `POST /api/sections` — `{ list_id, name, sort_order? }` → `201`
+- `POST /api/sections` — `{ list_id, name, sort_order? }` → `201`. Adding a section to `Inbox` returns `400`.
 - `PATCH /api/sections/:id` — partial update of `name`, `sort_order` → `200`
 - `DELETE /api/sections/:id` — deletes section (items stay in list with `section_id = NULL`) → `204`
 - List names are unique, and section names are unique within a list. A duplicate returns `409`.
@@ -179,6 +212,35 @@ All `/api/*` routes require `Authorization: Bearer <API_TOKEN>` (except webhook 
 - `POST /api/items/:id/complete` — sets `completed_at = now` → `200`
 - `POST /api/items/:id/snooze` — `{ "minutes": 60 }` or `{ "until": "<ISO-8601>" }` → updates `remind_at` and clears `notified_at` → `200`. Send exactly one of the two; `minutes` must be greater than `0`. Otherwise `400`.
 - `DELETE /api/items/:id` → `204`
+
+### Apple Reminders Import
+
+- `POST /api/imports/reminders` — copies reminders from the iOS app into `Inbox` without the LLM → `200`.
+  - Request (at most 100 reminders):
+    ```json
+    {
+      "installation_id": "6F1C...",
+      "reminders": [
+        {
+          "external_id": "x-apple-reminder://...",
+          "title": "Renew passport",
+          "notes": "Photos first",
+          "due_at": "2026-12-12T17:00:00Z",
+          "priority": 2
+        }
+      ]
+    }
+    ```
+  - Response:
+    ```json
+    { "imported": 1, "skipped": 0, "items": [ { "id": "...", "title": "Renew passport" } ] }
+    ```
+    `items` holds the full new item objects, in request order.
+  - `installation_id` and each `external_id` must not be blank and are at most 512 bytes; they are compared exactly, not trimmed. `title` is trimmed and must not be empty. `notes` defaults to `""`; `due_at` and `priority` are optional. More than 100 reminders, or any invalid field, returns `400` and saves nothing.
+  - Each new task goes in `Inbox` with no section, `raw_input = null`, and `remind_at = null`, so dane-tasks sends no notification for it.
+  - The server keeps an import history keyed by `(installation_id, external_id)`. A reminder already in the history is counted in `skipped` and nothing about its task changes, even if the task was later moved, edited, completed, or deleted. A repeated `external_id` inside one request is skipped after the first.
+  - The request runs in one write transaction: history rows and tasks are saved together or not at all. Sending the same request again after a lost response, or two imports at once, cannot create duplicates for the same IDs.
+  - The IDs come from iOS. An iCloud resync, reinstalling the app, or importing on another device can change them, and then the same reminder can be imported again.
 
 ### Device Tokens (APNs)
 

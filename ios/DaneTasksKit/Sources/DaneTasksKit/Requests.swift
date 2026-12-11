@@ -159,22 +159,64 @@ extension KeyedEncodingContainer {
     }
 }
 
+public struct NewFolder: Encodable, Hashable, Sendable {
+    public var name: String
+    public var sortOrder: Int?
+
+    public init(name: String, sortOrder: Int? = nil) {
+        self.name = name
+        self.sortOrder = sortOrder
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case name
+        case sortOrder = "sort_order"
+    }
+}
+
+public struct FolderUpdate: Encodable, Hashable, Sendable {
+    public var name: String?
+    public var sortOrder: Int?
+
+    public init(name: String? = nil, sortOrder: Int? = nil) {
+        self.name = name
+        self.sortOrder = sortOrder
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case name
+        case sortOrder = "sort_order"
+    }
+}
+
 public struct NewList: Encodable, Hashable, Sendable {
     public var name: String
     public var color: String?
     public var icon: String?
     public var sortOrder: Int?
+    public var folderID: String?
 
-    public init(name: String, color: String? = nil, icon: String? = nil, sortOrder: Int? = nil) {
+    public init(name: String, color: String? = nil, icon: String? = nil, sortOrder: Int? = nil, folderID: String? = nil) {
         self.name = name
         self.color = color
         self.icon = icon
         self.sortOrder = sortOrder
+        self.folderID = folderID
     }
 
     enum CodingKeys: String, CodingKey {
         case name, color, icon
         case sortOrder = "sort_order"
+        case folderID = "folder_id"
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(name, forKey: .name)
+        try c.encodeIfPresent(color, forKey: .color)
+        try c.encodeIfPresent(icon, forKey: .icon)
+        try c.encodeIfPresent(sortOrder, forKey: .sortOrder)
+        try c.encodeIfPresent(folderID, forKey: .folderID)
     }
 }
 
@@ -183,22 +225,27 @@ public struct ListUpdate: Encodable, Hashable, Sendable {
     public var color: NullableChange<String>
     public var icon: NullableChange<String>
     public var sortOrder: Int?
+    /// `.clear` moves the list out of its folder to the top level.
+    public var folderID: NullableChange<String>
 
     public init(
         name: String? = nil,
         color: NullableChange<String> = .unchanged,
         icon: NullableChange<String> = .unchanged,
-        sortOrder: Int? = nil
+        sortOrder: Int? = nil,
+        folderID: NullableChange<String> = .unchanged
     ) {
         self.name = name
         self.color = color
         self.icon = icon
         self.sortOrder = sortOrder
+        self.folderID = folderID
     }
 
     enum CodingKeys: String, CodingKey {
         case name, color, icon
         case sortOrder = "sort_order"
+        case folderID = "folder_id"
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -207,6 +254,7 @@ public struct ListUpdate: Encodable, Hashable, Sendable {
         try c.encode(color, forKey: .color)
         try c.encode(icon, forKey: .icon)
         try c.encodeIfPresent(sortOrder, forKey: .sortOrder)
+        try c.encode(folderID, forKey: .folderID)
     }
 }
 
@@ -368,5 +416,62 @@ public struct ItemUpdate: Encodable, Hashable, Sendable {
         result.completedAt = completedAt.apply(to: item.completedAt)
         result.updatedAt = now
         return result
+    }
+}
+
+// MARK: - Apple Reminders import
+
+/// Body of `POST /api/imports/reminders`. At most `maxReminders` per request.
+public struct ImportRemindersRequest: Encodable, Hashable, Sendable {
+    public static let maxReminders = 100
+
+    public var installationID: String
+    public var reminders: [ImportedReminder]
+
+    public init(installationID: String, reminders: [ImportedReminder]) {
+        self.installationID = installationID
+        self.reminders = reminders
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case reminders
+        case installationID = "installation_id"
+    }
+}
+
+/// One Apple reminder, already converted to DaneTasks fields.
+public struct ImportedReminder: Encodable, Hashable, Sendable {
+    /// The Apple item ID (`calendarItemIdentifier`).
+    public var externalID: String
+    public var title: String
+    public var notes: String?
+    public var dueAt: Date?
+    public var priority: Int?
+
+    public init(externalID: String, title: String, notes: String? = nil, dueAt: Date? = nil, priority: Int? = nil) {
+        self.externalID = externalID
+        self.title = title
+        self.notes = notes
+        self.dueAt = dueAt
+        self.priority = priority
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case title, notes, priority
+        case externalID = "external_id"
+        case dueAt = "due_at"
+    }
+}
+
+public struct ImportRemindersResponse: Codable, Hashable, Sendable {
+    public var imported: Int
+    public var skipped: Int
+    /// The tasks created by this request.
+    public var items: [TaskItem]
+
+    public init(imported: Int, skipped: Int, items: [TaskItem]) {
+        self.imported = imported
+        self.skipped = skipped
+        self.items = items
     }
 }

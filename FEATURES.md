@@ -28,9 +28,15 @@ Reconciled against the current code and docs on December 10, 2026. These are imp
 - [x] **F2. Show and reopen completed tasks** (`ios`)
   Inbox and List Detail have **Show Completed** in their menu. Tap a completed task's checkbox or swipe to mark it not done.
 - [x] **F3. Reorder tasks and lists** (`web`, `ios`)
-  Drag tasks within a list or between sections; custom lists can also be dragged into order. iOS has explicit end-of-group targets (including empty/collapsed sections), other-list targets, and Move Up/Down menus. Ordering uses the existing `PATCH` `sort_order` calls; Inbox stays pinned and Today stays date ordered. Organization requires a server connection; existing offline complete/snooze/capture behavior is unchanged. Native simulator gesture tests verify task/list reordering, empty/collapsed section drops, cross-list moves, and saved placement after relaunch.
+  Drag tasks within a list or between sections; custom lists can also be dragged into order. Both clients now show insertion gaps and name highlights instead of drop rows (see List folders below), plus Move Up/Down menus. Ordering uses the existing `PATCH` `sort_order` calls; Inbox stays pinned and Today stays date ordered. Organization requires a server connection; existing offline complete/snooze/capture behavior is unchanged. Simulator gesture checks covered the earlier drop-row design; the new gap design still needs a check on a device.
 - [x] **F9. One-command TestFlight upload** (`ios`)
   `ios/scripts/testflight.sh` tests, sets a build number, archives, and uploads. `ios/scripts/testflight-remote.sh` runs it on the Mac from Linux. See the [iOS README](ios/README.md#upload-to-testflight).
+- [x] **List folders** (`server`, `web`, `ios`, `cli`)
+  One level of folders for custom lists, mixed in any order with standalone lists. Create, rename, reorder, open/close, and delete them on the browser and iOS. Deleting a folder keeps its lists. Drag shows a gap where the item will land, or highlights the name it will go into; there are no "Drop here" rows. The CLI list stays flat.
+- [x] **Flat Inbox and iOS triage** (`server`, `web`, `ios`)
+  Inbox has no sections. On iOS, tap a task's title to rename it, or the rest of the row to pick a list (grouped by folder) and then a section. The task leaves Inbox only after the server saves the move.
+- [x] **Import from Apple Reminders** (`server`, `ios`)
+  A one-time copy of one Apple Reminders list into Inbox, from iOS Settings. See the [iOS README](ios/README.md#import-from-apple-reminders) for what is copied and its limits.
 
 ## Remaining ideas
 

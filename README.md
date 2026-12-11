@@ -68,7 +68,7 @@ Enter your server URL (for example, `https://tasks.yourdomain.com`), your server
 | `rem today` | Show overdue tasks and tasks due today, earliest first. |
 | `rem find buy milk` | Search titles and notes across all lists for one literal substring (ASCII case-insensitive). Includes open tasks and tasks completed in the last 30 days, open first. |
 | `rem inbox` | Show open tasks in Inbox. |
-| `rem ls` | Show lists and their open-task counts. |
+| `rem ls` | Show lists and their open-task counts. Inbox comes first, then every list in sidebar order; folders aren't shown. |
 | `rem ls Shopping` | Show one list's open tasks, grouped by section. List names ignore case. |
 | `rem done <id>` | Complete a task using its displayed short ID. |
 | `rem snooze <id> 30m` | Move the reminder to 30 minutes from now. Also accepts `2h`, `1d`, or `tomorrow` (9 AM local time). |
@@ -104,12 +104,15 @@ Keep this file private. `DANE_TASKS_URL`, `DANE_TASKS_TOKEN`, and `DANE_TASKS_TZ
 
 Open `https://<your-server>/app` to see and manage tasks in a browser. It asks for the API token once and keeps it in that browser. Use **Forget token** to remove it. `/quick-add` is a smaller page that only captures text.
 
-The browser has a warm sidebar, red accents, and simple task rows, with light and dark themes that follow your device. Inbox and Today stay at the top; your other lists appear under **My lists**.
+The browser has a warm sidebar, red accents, and simple task rows, with light and dark themes that follow your device. Inbox and Today stay at the top; your other lists and folders appear under **My lists**.
 
-- Drag a task's handle to change its position, move it between sections, or drop it onto a sidebar list. A sidebar drop moves it to that list without a section. Empty sections and **No section** also accept tasks.
-- Drag a custom list's handle to reorder **My lists**. Inbox and Today stay pinned.
-- Without dragging, open a task or list's **options** (`...`) and use **Move up** / **Move down**. Use **Move to list / section** for another destination. These controls also work with a keyboard or touch.
-- The [iOS app](ios/README.md) also supports task and custom-list drag/drop, including section and other-list targets, plus Move Up/Down menus. Inbox remains pinned and Today remains date ordered on both clients.
+- **Folders** group lists, one level deep. Folders and lists can be mixed in any order. Click a folder to open or close it. Use **New folder** to add one, and its options (`...`) to rename, move, or delete it. Deleting a folder keeps its lists: they move to where the folder was, in the same order, with all their sections and tasks.
+- **Inbox** is one simple queue with no sections. Sort tasks out of it into your lists.
+- **Drag onto a name** to put something at the end of it. The name lights up first. A task dropped on a list goes to the end of that list (no section). A task dropped on a section goes to the end of that section. A list dropped on a folder goes to the end of that folder. Tasks can't be dropped on folders.
+- **Drag between rows** to place something exactly. The rows move apart to show where it will land. An indented gap means inside the section or folder; a gap lined up with the outer rows means outside it. At the end of a section or folder, move the pointer left or right to choose.
+- Press Escape, or let go somewhere else, to cancel a drag. Nothing is saved until you drop.
+- Without dragging, open a task, list, or folder's **options** (`...`) and use **Move up** / **Move down**, **Move to folder**, or **Move to list / section**. These controls also work with a keyboard, touch, or a screen reader.
+- The [iOS app](ios/README.md) works the same way, and can also copy a list from Apple Reminders into Inbox. Today stays sorted by date on both.
 - Order is saved on the server and survives a reload. New tasks follow manually arranged tasks. Completed tasks stay after open tasks; moving a task does not change whether it is done. Today stays sorted by date.
 - Task options also include edit, snooze, and delete. Use the checkbox to complete or reopen a task, and **Show completed** to see tasks completed in the last 30 days.
 - **Search all tasks** searches the server across all lists, matching one trimmed literal substring in titles or notes (ASCII case-insensitive). Results always include matching tasks completed in the last 30 days, even with **Show completed** off. Results keep server order; edit or move them through task options, or clear search/open a list to return to normal ordering controls. Request failures are shown as errors, not empty results.

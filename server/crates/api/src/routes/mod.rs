@@ -10,7 +10,9 @@ use crate::AppState;
 mod app;
 mod capture;
 mod devices;
+mod folders;
 mod health;
+mod imports;
 mod items;
 mod lists;
 mod quick_add;
@@ -35,9 +37,11 @@ pub(crate) fn webhooks() -> Router<AppState> {
 pub(crate) fn protected() -> Router<AppState> {
     Router::new()
         .merge(state::routes())
+        .merge(folders::routes())
         .merge(lists::routes())
         .merge(sections::routes())
         .merge(items::routes())
+        .merge(imports::routes())
         .merge(devices::routes())
         .merge(capture::routes())
 }

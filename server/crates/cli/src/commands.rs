@@ -135,6 +135,7 @@ async fn capture(context: &Context, text: &str, out: &mut impl Write) -> anyhow:
     let state = match context.client.state().await {
         Ok(state) => state,
         Err(_) => StateResponse {
+            folders: Vec::new(),
             lists: Vec::new(),
             sections: Vec::new(),
             items: Vec::new(),
@@ -436,6 +437,7 @@ mod tests {
                     name: "Work".to_owned(),
                     color: None,
                     icon: None,
+                    folder_id: None,
                     sort_order: None,
                 },
             )
@@ -621,6 +623,7 @@ mod tests {
                     name: "Groceries".to_owned(),
                     color: None,
                     icon: None,
+                    folder_id: None,
                     sort_order: Some(1),
                 },
             )

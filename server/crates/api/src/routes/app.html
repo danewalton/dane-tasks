@@ -52,7 +52,9 @@ nav ul { list-style: none; margin: 0 0 20px; padding: 0; }
 .nav-icon { color: var(--accent); font-size: 18px; width: 20px; text-align: center; }
 .count { color: var(--muted); font-size: 12px; }
 .sidebar-heading { color: var(--muted); font-size: 12px; font-weight: 600; margin: 20px 8px 8px; text-transform: uppercase; letter-spacing: .07em; }
-nav form#new-list { display: flex; gap: 6px; }
+nav form.sidebar-form { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
+nav form.sidebar-form input { flex: 1; }
+nav form.sidebar-form label { flex-basis: 100%; display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); }
 .sidebar-footer { border-top: 1px solid var(--line); margin-top: 24px; padding-top: 12px; display: flex; gap: 4px; }
 main { flex: 1; min-width: 0; padding: 52px clamp(24px, 5vw, 88px); }
 .main-inner { max-width: 900px; margin: 0 auto; }
@@ -88,10 +90,15 @@ ul.items:empty::before { content: "No tasks here. Enjoy the breathing room."; di
 .menu .actions button { text-align: left; white-space: nowrap; }
 .drag-handle { cursor: grab; padding: 3px; min-width: 24px; min-height: 30px; border: none; background: none; color: var(--muted); font-size: 18px; touch-action: auto; }
 .drag-handle:active { cursor: grabbing; }
-.drop-target { background: var(--selected); outline: 2px dashed var(--accent); outline-offset: -2px; }
-.insert-before::before, .insert-after::after { content: ""; position: absolute; left: 0; right: 0; height: 3px; background: var(--accent); z-index: 2; border-radius: 2px; }
-.insert-before::before { top: 0; }
-.insert-after::after { bottom: 0; }
+/* Drop previews exist only during a drag: a highlighted name, or a temporary gap whose indent
+   shows whether the drop lands inside the group (indented) or outside it (flush). */
+.drop-into { background: var(--selected); outline: 2px solid var(--accent); outline-offset: -2px; }
+.drop-gap { list-style: none; display: flex; align-items: center; min-height: 34px; margin: 3px 0; padding: 0 10px; border: 2px dashed var(--accent); border-radius: 7px; background: var(--selected); color: var(--accent); font-size: 12px; }
+.drop-gap.inner { margin-left: 26px; }
+ul.items .drop-gap { min-height: 44px; }
+ul.items .drop-gap.inner { margin-left: 32px; }
+.nav-row.nested { margin-left: 22px; }
+.folder-button .nav-icon { font-size: 13px; }
 .dragging { opacity: .4; }
 #status, #edit-status { min-height: 1.5em; margin: 20px 0 0; white-space: pre-wrap; color: var(--muted); overflow-wrap: anywhere; }
 #status.error, #edit-status.error, #content .error { color: var(--danger); }
@@ -112,7 +119,8 @@ dialog .buttons { display: flex; justify-content: flex-end; gap: 8px; }
   #capture label { grid-column: 1 / -1; }
   #views, #lists { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 10px; }
   .nav-row { max-width: 100%; }
-  nav form#new-list { max-width: 360px; }
+  nav form.sidebar-form { max-width: 360px; }
+  .nav-row.nested { margin-left: 0; }
   .sidebar-footer { margin-top: 12px; }
   main { padding: 28px 16px; }
   button, .menu summary { min-height: 42px; }
@@ -141,9 +149,14 @@ dialog .buttons { display: flex; justify-content: flex-end; gap: 8px; }
     <ul id="views"></ul>
     <p class="sidebar-heading">My lists</p>
     <ul id="lists"></ul>
-    <form id="new-list" autocomplete="off">
+    <form id="new-list" class="sidebar-form" autocomplete="off">
       <input id="new-list-name" type="text" placeholder="New list" aria-label="New list name">
       <button type="submit" aria-label="Create list">+</button>
+      <label id="new-list-folder-field">In <select id="new-list-folder" aria-label="Folder for new list"></select></label>
+    </form>
+    <form id="new-folder" class="sidebar-form" autocomplete="off">
+      <input id="new-folder-name" type="text" placeholder="New folder" aria-label="New folder name">
+      <button type="submit" aria-label="Create folder">+</button>
     </form>
     <div class="sidebar-footer">
       <button id="refresh" class="link" type="button">Refresh</button>
@@ -193,7 +206,7 @@ dialog .buttons { display: flex; justify-content: flex-end; gap: 8px; }
     </div>
     <div class="row">
       <label>List <select id="edit-list"></select></label>
-      <label>Section <select id="edit-section"></select></label>
+      <label id="edit-section-field">Section <select id="edit-section"></select></label>
     </div>
     <label>Priority
       <select id="edit-priority">
@@ -207,6 +220,16 @@ dialog .buttons { display: flex; justify-content: flex-end; gap: 8px; }
     <div class="buttons">
       <button id="edit-cancel" type="button">Cancel</button>
       <button class="primary" type="submit">Save</button>
+    </div>
+  </form>
+</dialog>
+<dialog id="list-mover" aria-labelledby="list-mover-title">
+  <form id="list-mover-form" method="dialog" autocomplete="off">
+    <h2 id="list-mover-title">Move list to folder</h2>
+    <label>Folder <select id="list-mover-folder"></select></label>
+    <div class="buttons">
+      <button id="list-mover-cancel" type="button">Cancel</button>
+      <button class="primary" type="submit">Move</button>
     </div>
   </form>
 </dialog>
@@ -228,6 +251,8 @@ dialog .buttons { display: flex; justify-content: flex-end; gap: 8px; }
 "use strict";
 // Shared with /quick-add, so entering the token on one page works for both.
 const TOKEN_KEY = "dane-tasks-token";
+// Expanded/collapsed folders are a per-device preference, never saved on the server.
+const COLLAPSED_KEY = "dane-tasks-collapsed-folders";
 const TODAY = "today";
 const COMPLETED_WINDOW_DAYS = 30;
 
@@ -236,12 +261,20 @@ const statusLine = $("status");
 
 // The last /api/state response. Every change re-fetches it, so the page never has to
 // work out the server's rules (like section moves or reminder resets) on its own.
-let data = { lists: [], sections: [], items: [] };
+let data = { folders: [], lists: [], sections: [], items: [] };
 let view = null;
 let editing = null;
 let busy = false;
 let needsRefresh = false;
+// The drag in progress: { kind, id, row, plan }. Only drags started by this page set it.
 let dragging = null;
+// Temporary drop preview nodes. They exist only while a drag hovers a valid destination.
+let dropGap = null;
+let dropInto = null;
+// What the last render drew, so drags can map rows back to their records.
+let navRows = [];
+let taskGroups = [];
+let collapsed = null;
 // Search results never replace the normal state snapshot or its saved ordering.
 let search = { query: "", items: [], loading: false, error: "" };
 let searchRequest = 0;
@@ -266,7 +299,7 @@ function token() {
 $("forget").addEventListener("click", () => {
   localStorage.removeItem(TOKEN_KEY);
   clearSearch();
-  data = { lists: [], sections: [], items: [] };
+  data = { folders: [], lists: [], sections: [], items: [] };
   render();
   show("Token forgotten. Reload the page to enter it again.", false);
 });
@@ -297,6 +330,7 @@ async function load() {
     path += "?include_completed_since=" + encodeURIComponent(isoUtc(since));
   }
   data = await api("GET", path);
+  data.folders = data.folders || [];
   if (view !== TODAY && !data.lists.some((list) => list.id === view)) view = inbox().id;
   render();
   if (search.query) await refreshSearch();
@@ -454,6 +488,31 @@ function inbox() {
 }
 
 const listById = (id) => data.lists.find((list) => list.id === id);
+const folders = () => data.folders || [];
+const folderById = (id) => folders().find((folder) => folder.id === id);
+// A list whose folder is unknown (for example, deleted on another device) shows at the top level.
+const folderOf = (list) => (list.folder_id && folderById(list.folder_id) ? list.folder_id : null);
+const isInbox = (listId) => Boolean(inbox()) && listId === inbox().id;
+const openCount = (listId) => data.items.filter((i) => i.list_id === listId && !i.completed_at).length;
+
+function collapsedFolders() {
+  if (!collapsed) {
+    try {
+      collapsed = new Set(JSON.parse(localStorage.getItem(COLLAPSED_KEY) || "[]"));
+    } catch {
+      collapsed = new Set();
+    }
+  }
+  return collapsed;
+}
+
+const isExpanded = (id) => !collapsedFolders().has(id);
+
+function setExpanded(id, expanded) {
+  const set = collapsedFolders();
+  if (expanded) set.delete(id); else set.add(id);
+  try { localStorage.setItem(COLLAPSED_KEY, JSON.stringify([...set])); } catch { /* storage may be unavailable */ }
+}
 const sectionById = (id) => data.sections.find((section) => section.id === id);
 const visible = (item) => !item.completed_at || $("show-completed").checked;
 
@@ -499,7 +558,21 @@ function todayItems() {
 // ---- Saved ordering. Completion and reminder fields are never part of these patches. ----
 
 function customLists() {
-  return data.lists.filter((list) => list.id !== inbox().id).sort(byOrder);
+  return data.lists.filter((list) => !isInbox(list.id)).sort(byOrder);
+}
+
+// One ordering group: the lists in a folder, or (folderId null) the top level, where folders
+// and lists share one sort_order sequence. Records carry `kind` so saves pick the right route.
+function entries(folderId) {
+  const lists = customLists().filter((list) => folderOf(list) === folderId)
+    .map((list) => ({ ...list, kind: "list", folder_id: folderId }));
+  if (folderId) return lists;
+  return [...folders().map((folder) => ({ ...folder, kind: "folder" })), ...lists].sort(byOrder);
+}
+
+// A rank after everything already in the group, for newly created folders and lists.
+function nextRank(records) {
+  return records.length ? Math.max(0, ...records.map((record) => record.sort_order)) + 1 : 0;
 }
 
 function taskGroup(item, listId, sectionId) {
@@ -518,17 +591,20 @@ function orderChanges(records, moving, beforeId, placement = {}) {
   return next.flatMap((record, index) => {
     // New tasks start at zero on every client, after the manually arranged group.
     const sort_order = index - next.length;
-    const patch = record.id === moving.id && moved ? { ...placement } : {};
-    if (record.sort_order !== sort_order) patch.sort_order = sort_order;
+    // A record changing group always sends its new rank with its new placement.
+    const placed = record.id === moving.id && moved;
+    const patch = placed ? { ...placement } : {};
+    if (placed || record.sort_order !== sort_order) patch.sort_order = sort_order;
     return Object.keys(patch).length ? [{ id: record.id, patch }] : [];
   });
 }
 
 async function saveOrder(path, changes, message) {
   if (!changes.length) return;
+  const route = typeof path === "function" ? path : (change) => path + change.id;
   await act(async () => {
     // Each PATCH is independent. On failure, act reloads any changes already saved.
-    for (const change of changes) await api("PATCH", path + change.id, change.patch);
+    for (const change of changes) await api("PATCH", route(change), change.patch);
   }, message);
 }
 
@@ -539,19 +615,53 @@ function moveTask(id, listId, sectionId, beforeId = null) {
     show("That task or destination is no longer available. Refresh and try again.", true);
     return;
   }
-  const group = taskGroup(item, listId, sectionId);
-  return saveOrder("/api/items/", orderChanges(group, item, beforeId,
-    { list_id: listId, section_id: sectionId }), "Task order saved.");
+  let changes;
+  try {
+    changes = orderChanges(taskGroup(item, listId, sectionId), item, beforeId, { list_id: listId, section_id: sectionId });
+  } catch (error) {
+    show(error.message, true);
+    return;
+  }
+  return saveOrder("/api/items/", changes, "Task order saved.");
 }
 
-function moveList(id, beforeId = null) {
-  const lists = customLists();
-  const list = lists.find((list) => list.id === id);
-  if (!list) {
+function saveEntries(group, moving, beforeId, placement, message) {
+  let changes;
+  try {
+    changes = orderChanges(group, moving, beforeId, placement);
+  } catch (error) {
+    show(error.message, true);
+    return;
+  }
+  const kinds = new Map([...group, moving].map((record) => [record.id, record.kind]));
+  return saveOrder((change) => (kinds.get(change.id) === "folder" ? "/api/folders/" : "/api/lists/") + change.id,
+    changes, message);
+}
+
+// Places a custom list in a folder (or the top level when folderId is null) before beforeId.
+// A list that changes folder sends folder_id with its new sort_order.
+function moveList(id, folderId = null, beforeId = null) {
+  const list = listById(id);
+  if (!list || isInbox(id)) {
     show("Only custom lists can be reordered.", true);
     return;
   }
-  return saveOrder("/api/lists/", orderChanges(lists, list, beforeId), "List order saved.");
+  if (folderId && !folderById(folderId)) {
+    show("That folder is no longer available. Refresh and try again.", true);
+    return;
+  }
+  const moving = { ...list, kind: "list", folder_id: folderOf(list) };
+  return saveEntries(entries(folderId), moving, beforeId, { folder_id: folderId }, "List order saved.");
+}
+
+function moveFolder(id, beforeId = null) {
+  const group = entries(null);
+  const moving = group.find((record) => record.kind === "folder" && record.id === id);
+  if (!moving) {
+    show("That folder is no longer available. Refresh and try again.", true);
+    return;
+  }
+  return saveEntries(group, moving, beforeId, {}, "Folder order saved.");
 }
 
 function stepBefore(records, id, direction) {
@@ -567,22 +677,62 @@ function stepTask(item, direction) {
 }
 
 function stepList(list, direction) {
-  const before = stepBefore(customLists(), list.id, direction);
-  if (before !== undefined) moveList(list.id, before);
+  const folderId = folderOf(list);
+  const before = stepBefore(entries(folderId), list.id, direction);
+  if (before !== undefined) moveList(list.id, folderId, before);
 }
 
-// ---- Drag handles and drop targets. Only drags started by this page are accepted. ----
+function stepFolder(folder, direction) {
+  const before = stepBefore(entries(null), folder.id, direction);
+  if (before !== undefined) moveFolder(folder.id, before);
+}
 
-function clearDropMarks() {
-  for (const node of document.querySelectorAll(".drop-target, .insert-before, .insert-after")) {
-    node.classList.remove("drop-target", "insert-before", "insert-after");
-  }
+// ---- Drag and drop. Only drags started by this page are accepted. ----
+// While dragging, the page previews the exact result: dropping on a list, section, or folder
+// name highlights that name and appends inside it; dropping between rows opens a temporary
+// gap at the insertion point. An indented gap stays inside the group (section or folder); a
+// flush gap falls out of it. Nothing is saved until the drop.
+
+const SELF_DROP = { save() {} };
+
+function clearPreview() {
+  if (dropInto) dropInto.classList.remove("drop-into");
+  if (dropGap) dropGap.remove();
+  dropInto = null;
+  dropGap = null;
+  if (dragging) dragging.plan = null;
 }
 
 function endDrag() {
+  clearPreview();
+  if (dragging && dragging.row) dragging.row.classList.remove("dragging");
   dragging = null;
-  clearDropMarks();
-  for (const node of document.querySelectorAll(".dragging")) node.classList.remove("dragging");
+}
+
+function samePlan(a, b) {
+  return a && b && a.into === b.into && a.gap?.parent === b.gap?.parent &&
+    a.gap?.anchor === b.gap?.anchor && a.gap?.inner === b.gap?.inner && a.gap?.label === b.gap?.label &&
+    (!dropGap || Boolean(dropGap.parentNode));
+}
+
+function preview(plan) {
+  if (samePlan(dragging.plan, plan)) {
+    dragging.plan = plan;
+    return;
+  }
+  clearPreview();
+  dragging.plan = plan;
+  if (plan.into) {
+    dropInto = plan.into;
+    dropInto.classList.add("drop-into");
+  }
+  if (plan.gap) {
+    dropGap = el("li", { className: "drop-gap " + (plan.gap.inner ? "inner" : "outer") },
+      plan.gap.label ? [el("span", { textContent: plan.gap.label })] : []);
+    dropGap.setAttribute("aria-hidden", "true");
+    dropGap.dnd = { type: "gap" };
+    plan.gap.parent.insertBefore(dropGap, plan.gap.anchor || null);
+  }
 }
 
 function dragHandle(kind, id, label, openOptions) {
@@ -592,45 +742,180 @@ function dragHandle(kind, id, label, openOptions) {
   handle.addEventListener("click", openOptions);
   handle.addEventListener("dragstart", (event) => {
     if (busy || needsRefresh) { event.preventDefault(); return; }
-    dragging = { kind, id };
+    endDrag();
+    dragging = { kind, id, row: handle.parentNode, plan: null };
     event.dataTransfer.effectAllowed = "move";
     event.dataTransfer.setData("text/plain", id);
-    handle.closest("li").classList.add("dragging");
+    if (dragging.row) dragging.row.classList.add("dragging");
   });
   handle.addEventListener("dragend", endDrag);
   return handle;
 }
 
-function dropTarget(node, resolve) {
-  const target = (event) => !busy && !needsRefresh && dragging ? resolve(event, dragging) : null;
-  node.addEventListener("dragover", (event) => {
-    const drop = target(event);
-    if (!drop) return;
-    event.preventDefault();
-    event.stopPropagation();
-    event.dataTransfer.dropEffect = "move";
-    clearDropMarks();
-    node.classList.add(drop.mark || "drop-target");
-  });
-  node.addEventListener("dragleave", (event) => {
-    if (!node.contains(event.relatedTarget)) node.classList.remove("drop-target", "insert-before", "insert-after");
-  });
-  node.addEventListener("drop", (event) => {
-    const drop = target(event);
-    if (!drop) return;
-    event.preventDefault();
-    event.stopPropagation();
-    endDrag();
-    drop.save();
-  });
+function hitOf(node) {
+  for (; node; node = node.parentNode) if (node.dnd) return node;
+  return null;
 }
 
-function insertion(event, node, records, targetId) {
+// Where the pointer is within a row, from 0 (top edge) to 1 (bottom edge).
+function where(event, node) {
   const rect = node.getBoundingClientRect();
-  const after = event.clientY > rect.top + rect.height / 2;
-  const index = records.findIndex((record) => record.id === targetId);
-  return { before: after ? (records[index + 1]?.id || null) : targetId,
-    mark: after ? "insert-after" : "insert-before" };
+  return rect.height ? (event.clientY - rect.top) / rect.height : 0.5;
+}
+
+function belowLastRow(event, rows) {
+  const last = rows.at(-1);
+  return !last || event.clientY > last.node.getBoundingClientRect().bottom;
+}
+
+function planDrop(event) {
+  const hit = hitOf(event.target);
+  if (!hit) return null;
+  const entry = hit.dnd;
+  if (entry.type === "gap") return dragging.plan;
+  if (entry.type === "keep") return entry.kinds.includes(dragging.kind) ? dragging.plan : null;
+  const at = where(event, hit);
+  if (dragging.kind === "task") return taskPlan(entry, hit, at, event);
+  if (dragging.kind === "list") return listPlan(entry, hit, at, event);
+  if (dragging.kind === "folder") return folderPlan(entry, at, event);
+  return null;
+}
+
+function taskPlan(entry, hit, at, event) {
+  const moving = data.items.find((item) => item.id === dragging.id);
+  if (!moving || search.query) return null;
+  const move = (listId, sectionId, beforeId) => () => moveTask(moving.id, listId, sectionId, beforeId);
+  if (entry.type === "navEnd") return belowLastRow(event, sidebarRows()) ? null : dragging.plan;
+  if (entry.type === "nav") {
+    // Tasks move onto list names (section cleared), never onto folders or Today.
+    return entry.kind === "list" ? { into: hit, save: move(entry.id, null, null) } : null;
+  }
+  if (entry.type === "heading") {
+    return { into: hit, save: move(entry.group.listId, entry.group.sectionId, null) };
+  }
+  const done = Boolean(moving.completed_at);
+  const group = entry.group;
+  const rows = group.rows.filter((row) => Boolean(row.item.completed_at) === done);
+  const others = rows.filter((row) => row.item.id !== moving.id);
+  const loose = taskGroups.find((other) => other.listId === group.listId && other.sectionId === null);
+  const after = (row) => group.rows[group.rows.indexOf(row) + 1]?.node || null;
+  const gap = (dest, beforeId, anchor) => ({
+    gap: { parent: group.ul, anchor, inner: dest.sectionId !== null, label: taskGroups.length > 1 ? dest.name : "" },
+    save: move(dest.listId, dest.sectionId, beforeId),
+  });
+  if (entry.type === "group") {
+    // The empty space at the end of a group: append there.
+    return gap(group, null, rows.length ? after(rows.at(-1)) : null);
+  }
+  if (entry.type !== "task" || Boolean(entry.item.completed_at) !== done) return null;
+  if (entry.item.id === moving.id) return SELF_DROP;
+  if (at < 0.5) return gap(group, entry.item.id, entry.node);
+  const next = others[others.indexOf(entry) + 1];
+  if (next) return gap(group, next.item.id, after(entry));
+  // Below the last task of a section: the upper part keeps the task in the section (indented
+  // gap); the bottom edge drops it out of the section to the end of "No section" (flush gap).
+  if (group.sectionId !== null && loose && at >= 0.75) return gap(loose, null, after(entry));
+  return gap(group, null, after(entry));
+}
+
+function sidebarRows() {
+  return navRows.filter((row) => !row.pinned);
+}
+
+// A gap at the top level, before or after a top-level row (a folder's lists stay with it).
+function topGap(row, side, movingId) {
+  const top = sidebarRows().filter((other) => !other.folderId);
+  const anchorIndex = top.indexOf(row) + (side === "after" ? 1 : 0);
+  const others = top.filter((other) => other.id !== movingId);
+  const beforeId = side === "after" ? (others[others.indexOf(row) + 1]?.id || null) : row.id;
+  return { anchor: top[anchorIndex]?.node || null, beforeId };
+}
+
+function listPlan(entry, hit, at, event) {
+  const id = dragging.id;
+  const gap = (folderId, beforeId, anchor) => ({
+    gap: { parent: $("lists"), anchor, inner: Boolean(folderId), label: "" },
+    save: () => moveList(id, folderId, beforeId),
+  });
+  const top = (row, side) => {
+    const place = topGap(row, side, id);
+    return gap(null, place.beforeId, place.anchor);
+  };
+  if (entry.type === "navEnd") {
+    return belowLastRow(event, sidebarRows()) ? gap(null, null, null) : dragging.plan;
+  }
+  if (entry.type !== "nav" || entry.pinned) return null;
+  if (entry.id === id) return SELF_DROP;
+  const rows = sidebarRows();
+  const after = (row) => rows[rows.indexOf(row) + 1]?.node || null;
+  if (entry.kind === "folder") {
+    if (at < 0.25) return top(entry, "before");
+    if (at > 0.75) {
+      // Below an expanded folder's name: first place inside it. Otherwise after the folder.
+      const children = rows.filter((row) => row.folderId === entry.id);
+      const first = children.find((row) => row.id !== id);
+      return first ? gap(entry.id, first.id, children[0].node) : top(entry, "after");
+    }
+    return { into: hit, save: () => moveList(id, entry.id, null) };
+  }
+  if (!entry.folderId) return top(entry, at < 0.5 ? "before" : "after");
+  if (at < 0.5) return gap(entry.folderId, entry.id, entry.node);
+  const siblings = rows.filter((row) => row.folderId === entry.folderId && row.id !== id);
+  const next = siblings[siblings.indexOf(entry) + 1];
+  if (next) return gap(entry.folderId, next.id, after(entry));
+  // Below a folder's last list: indented gap stays inside; the bottom edge falls out to the top level.
+  if (at >= 0.75) return top(rows.find((row) => row.kind === "folder" && row.id === entry.folderId), "after");
+  return gap(entry.folderId, null, after(entry));
+}
+
+function folderPlan(entry, at, event) {
+  const id = dragging.id;
+  const top = (row, side) => {
+    const place = topGap(row, side, id);
+    return { gap: { parent: $("lists"), anchor: place.anchor, inner: false, label: "" },
+      save: () => moveFolder(id, place.beforeId) };
+  };
+  if (entry.type === "navEnd") {
+    return belowLastRow(event, sidebarRows()) ? { gap: { parent: $("lists"), anchor: null, inner: false, label: "" },
+      save: () => moveFolder(id, null) } : dragging.plan;
+  }
+  // Folders are one level deep, so they only move between top-level rows.
+  if (entry.type !== "nav" || entry.pinned) return null;
+  if (entry.id === id || entry.folderId === id) return SELF_DROP;
+  if (entry.folderId) return top(navRows.find((row) => row.kind === "folder" && row.id === entry.folderId), "after");
+  return top(entry, at < 0.5 ? "before" : "after");
+}
+
+function onDragOver(event) {
+  if (!dragging) return;
+  const plan = !busy && !needsRefresh ? planDrop(event) : null;
+  if (!plan) {
+    clearPreview();
+    return;
+  }
+  event.preventDefault();
+  event.stopPropagation();
+  event.dataTransfer.dropEffect = "move";
+  preview(plan);
+}
+
+function onDrop(event) {
+  if (!dragging) return;
+  const plan = !busy && !needsRefresh ? planDrop(event) : null;
+  endDrag();
+  if (!plan) return;
+  event.preventDefault();
+  event.stopPropagation();
+  plan.save();
+}
+
+$("lists").dnd = { type: "navEnd" };
+$("views").dnd = { type: "keep", kinds: ["task"] };
+$("content").dnd = { type: "keep", kinds: ["task"] };
+for (const zone of ["views", "lists", "content"]) {
+  $(zone).addEventListener("dragenter", onDragOver);
+  $(zone).addEventListener("dragover", onDragOver);
+  $(zone).addEventListener("drop", onDrop);
 }
 
 document.addEventListener("keydown", (event) => {
@@ -678,7 +963,7 @@ document.addEventListener("compositionstart", () => { goStarted = 0; });
 $("shortcuts").addEventListener("click", () => $("shortcut-help").showModal());
 $("close-shortcuts").addEventListener("click", () => $("shortcut-help").close());
 document.addEventListener("dragover", (event) => {
-  if (!event.defaultPrevented) clearDropMarks();
+  if (!event.defaultPrevented) clearPreview();
 });
 
 // ---- Rendering. All user text goes through textContent, never innerHTML. ----
@@ -695,59 +980,114 @@ function render() {
   renderMain();
 }
 
+function navButton(id, icon, name, count) {
+  const button = el("button", { id: "nav-" + id, type: "button", className: "nav-button" },
+    [el("span", { className: "nav-icon", textContent: icon }),
+     el("span", { className: "nav-name", textContent: name }),
+     el("span", { className: "count", textContent: count || "" })]);
+  if (!search.query && view === id) button.setAttribute("aria-current", "page");
+  button.addEventListener("click", () => navigate(id));
+  return el("li", { className: "nav-row" + (!search.query && view === id ? " active" : "") }, [button]);
+}
+
+function folderOptions(folder) {
+  const options = actionMenu("Folder options for " + folder.name, "folder-options-" + folder.id);
+  const top = entries(null);
+  addAction(options, "Move up", () => stepFolder(folder, -1), stepBefore(top, folder.id, -1) === undefined);
+  addAction(options, "Move down", () => stepFolder(folder, 1), stepBefore(top, folder.id, 1) === undefined);
+  addAction(options, "Rename folder", () => renameFolder(folder));
+  addAction(options, "Delete folder", () => deleteFolder(folder), false, "danger");
+  return options;
+}
+
+function listOptions(list) {
+  const options = actionMenu("List options for " + list.name, "list-options-" + list.id);
+  const group = entries(folderOf(list));
+  addAction(options, "Move up", () => stepList(list, -1), stepBefore(group, list.id, -1) === undefined);
+  addAction(options, "Move down", () => stepList(list, 1), stepBefore(group, list.id, 1) === undefined);
+  addAction(options, "Move to folder…", () => openListMover(list));
+  return options;
+}
+
 function renderNav() {
-  const views = $("views");
-  views.replaceChildren();
+  navRows = [];
+  $("views").replaceChildren();
   $("lists").replaceChildren();
-  const add = (id, name, count, custom) => {
-    const button = el("button", { id: "nav-" + id, type: "button", className: "nav-button" },
-      [el("span", { className: "nav-icon", textContent: id === TODAY ? "☀" : id === inbox()?.id ? "⌂" : "#" }),
-       el("span", { className: "nav-name", textContent: name }),
-       el("span", { className: "count", textContent: count || "" })]);
-    if (!search.query && view === id) button.setAttribute("aria-current", "page");
-    button.addEventListener("click", () => navigate(id));
-    const row = el("li", { className: "nav-row" + (!search.query && view === id ? " active" : "") }, [button]);
-    if (id !== TODAY) {
-      dropTarget(row, (event, drag) => {
-        if (drag.kind === "task") return !search.query ? { save: () => moveTask(drag.id, id, null) } : null;
-        if (!custom || drag.id === id) return null;
-        const lists = customLists().filter((list) => list.id !== drag.id);
-        const place = insertion(event, row, lists, id);
-        return { mark: place.mark, save: () => moveList(drag.id, place.before) };
-      });
-    }
-    if (custom) {
-      const list = listById(id);
-      const options = actionMenu("List order for " + name, "list-options-" + id);
-      addAction(options, "Move up", () => stepList(list, -1), stepBefore(customLists(), id, -1) === undefined);
-      addAction(options, "Move down", () => stepList(list, 1), stepBefore(customLists(), id, 1) === undefined);
-      row.prepend(dragHandle("list", id, name, () => { options.open = true; options.firstChild.focus(); }));
-      row.append(options);
-    }
-    (custom ? $("lists") : views).append(row);
+  const register = (row, record) => {
+    row.dnd = { type: "nav", node: row, ...record };
+    navRows.push(row.dnd);
+    return row;
   };
   const today = todayItems();
   const home = inbox();
-  if (home) add(home.id, "Inbox", data.items.filter((i) => i.list_id === home.id && !i.completed_at).length, false);
-  add(TODAY, "Today", today.overdue.length + today.today.filter((i) => !i.completed_at).length, false);
-  for (const list of home ? customLists() : []) {
-    add(list.id, list.name, data.items.filter((i) => i.list_id === list.id && !i.completed_at).length, true);
+  if (home) {
+    $("views").append(register(navButton(home.id, "⌂", "Inbox", openCount(home.id)),
+      { kind: "list", id: home.id, folderId: null, pinned: true }));
   }
+  $("views").append(register(navButton(TODAY, "☀", "Today",
+    today.overdue.length + today.today.filter((i) => !i.completed_at).length),
+  { kind: "today", id: TODAY, folderId: null, pinned: true }));
+
+  const listRow = (list, folderId) => {
+    const row = navButton(list.id, "#", list.name, openCount(list.id));
+    if (folderId) row.className += " nested";
+    const options = listOptions(list);
+    row.prepend(dragHandle("list", list.id, list.name, () => { options.open = true; options.firstChild.focus(); }));
+    row.append(options);
+    $("lists").append(register(row, { kind: "list", id: list.id, folderId }));
+  };
+  for (const entry of home ? entries(null) : []) {
+    if (entry.kind === "list") {
+      listRow(entry, null);
+      continue;
+    }
+    const folder = entry;
+    const lists = entries(folder.id);
+    const expanded = isExpanded(folder.id);
+    const toggle = el("button", { id: "folder-" + folder.id, type: "button", className: "nav-button folder-button",
+      title: (expanded ? "Collapse" : "Expand") + " folder" },
+    [el("span", { className: "nav-icon", textContent: expanded ? "▾" : "▸" }),
+     el("span", { className: "nav-name", textContent: folder.name }),
+     el("span", { className: "count", textContent: lists.reduce((sum, list) => sum + openCount(list.id), 0) || "" })]);
+    toggle.firstChild.setAttribute("aria-hidden", "true");
+    toggle.setAttribute("aria-expanded", String(expanded));
+    toggle.addEventListener("click", () => {
+      setExpanded(folder.id, !expanded);
+      renderNav();
+      $("folder-" + folder.id)?.focus();
+    });
+    const options = folderOptions(folder);
+    const row = el("li", { className: "nav-row folder-row" }, [
+      dragHandle("folder", folder.id, "folder " + folder.name, () => { options.open = true; options.firstChild.focus(); }),
+      toggle, options]);
+    $("lists").append(register(row, { kind: "folder", id: folder.id, folderId: null }));
+    if (expanded) for (const list of lists) listRow(list, folder.id);
+  }
+
+  const select = $("new-list-folder");
+  const chosen = select.value;
+  select.replaceChildren(el("option", { value: "", textContent: "Top level" }),
+    ...entries(null).filter((entry) => entry.kind === "folder")
+      .map((folder) => el("option", { value: folder.id, textContent: folder.name })));
+  select.value = folderById(chosen) ? chosen : "";
+  $("new-list-folder-field").hidden = !folders().length;
 }
 
 function renderMain() {
   const content = $("content");
   content.replaceChildren();
+  taskGroups = [];
   const list = search.query || view === TODAY ? null : listById(view);
-  const isInbox = list && inbox() && list.id === inbox().id;
+  const flat = Boolean(list) && isInbox(list.id);
 
   $("view-title").textContent = view === TODAY ? "Today" : list ? list.name : "";
-  $("rename-list").hidden = !list || isInbox;
-  $("delete-list").hidden = !list || isInbox;
-  $("list-menu").hidden = !list || isInbox;
+  $("rename-list").hidden = !list || flat;
+  $("delete-list").hidden = !list || flat;
+  $("list-menu").hidden = !list || flat;
   $("list-menu").open = false;
   $("new-item").hidden = !list;
-  $("new-section").hidden = !list;
+  // The Inbox is one flat queue with no sections.
+  $("new-section").hidden = !list || flat;
   $("completed-control").hidden = Boolean(search.query);
   if (search.query) {
     $("view-title").textContent = "Search";
@@ -766,11 +1106,13 @@ function renderMain() {
     return;
   }
   content.setAttribute("aria-busy", "false");
-  const openCount = view === TODAY ? Object.values(todayItems()).flat().filter((i) => !i.completed_at).length :
-    data.items.filter((i) => i.list_id === view && !i.completed_at).length;
-  $("view-summary").textContent = openCount + (openCount === 1 ? " task" : " tasks") + " to focus on";
+  const focusCount = view === TODAY ? Object.values(todayItems()).flat().filter((i) => !i.completed_at).length :
+    openCount(view);
+  $("view-summary").textContent = focusCount + (focusCount === 1 ? " task" : " tasks") + " to focus on";
   $("order-hint").textContent = view === TODAY ? "Sorted by date. Open a list to arrange tasks." :
-    "Drag the handles to arrange tasks, or use the options beside each task or list.";
+    "Drag the handles to arrange tasks: drop on a list or section name to move a task there. " +
+    "An indented gap keeps the drop inside a section or folder; a flush gap moves it out. " +
+    "Or use the options beside each task, list, or folder.";
 
   if (view === TODAY) {
     const { overdue, today } = todayItems();
@@ -783,29 +1125,44 @@ function renderMain() {
   if (!list) return;
 
   const items = data.items.filter((i) => i.list_id === list.id && visible(i));
+  if (flat) {
+    content.append(itemList(items.sort(byItem), sectionGroup(list.id, null, "Inbox", null)));
+    return;
+  }
   const sections = data.sections.filter((s) => s.list_id === list.id).sort(byOrder);
   const loose = items.filter((i) => !i.section_id || !sectionById(i.section_id));
-  if (sections.length) content.append(el("h3", {}, [el("span", { textContent: "No section" })]));
-  content.append(itemList(loose.sort(byItem), { listId: list.id, sectionId: null }));
+  const looseHeading = sections.length ? el("h3", {}, [el("span", { textContent: "No section" })]) : null;
+  if (looseHeading) content.append(looseHeading);
+  content.append(itemList(loose.sort(byItem), sectionGroup(list.id, null, "No section", looseHeading)));
   for (const section of sections) {
     const rename = el("button", { type: "button", className: "link", textContent: "Rename" });
     rename.addEventListener("click", () => renameSection(section));
     const remove = el("button", { type: "button", className: "link danger", textContent: "Delete" });
     remove.addEventListener("click", () => deleteSection(section));
-    content.append(
-      el("h3", {}, [el("span", { textContent: section.name }), rename, remove]),
-      itemList(items.filter((i) => i.section_id === section.id).sort(byItem), { listId: list.id, sectionId: section.id }),
-    );
+    const heading = el("h3", {}, [el("span", { textContent: section.name }), rename, remove]);
+    content.append(heading, itemList(items.filter((i) => i.section_id === section.id).sort(byItem),
+      sectionGroup(list.id, section.id, section.name, heading)));
   }
 }
 
-function itemList(items, destination) {
-  const list = el("ul", { className: "items" }, items.map((item) => itemRow(item, !destination)));
-  if (destination) {
-    list.dataset.section = destination.sectionId || "";
-    list.setAttribute("aria-label", destination.sectionId ? sectionById(destination.sectionId).name : "No section");
-    dropTarget(list, (event, drag) => drag.kind === "task" ?
-      { save: () => moveTask(drag.id, destination.listId, destination.sectionId) } : null);
+// Records one rendered task group (a section, or the list's tasks with no section) for drags.
+function sectionGroup(listId, sectionId, name, heading) {
+  const group = { listId, sectionId, name, heading, ul: null, rows: [] };
+  if (heading) heading.dnd = { type: "heading", group };
+  taskGroups.push(group);
+  return group;
+}
+
+function itemList(items, group) {
+  const nodes = items.map((item) => itemRow(item, !group));
+  const list = el("ul", { className: "items" }, nodes);
+  if (group) {
+    group.ul = list;
+    group.rows = nodes.map((node, index) => ({ type: "task", node, item: items[index], group }));
+    for (const row of group.rows) row.node.dnd = row;
+    list.dnd = { type: "group", group };
+    list.dataset.section = group.sectionId || "";
+    list.setAttribute("aria-label", group.name);
   }
   return list;
 }
@@ -889,14 +1246,6 @@ function itemRow(item, showPlace) {
   row.dataset.item = item.id;
   if (!showPlace) {
     row.prepend(dragHandle("task", item.id, item.title, () => { actions.open = true; actions.firstChild.focus(); }));
-    dropTarget(row, (event, drag) => {
-      const moving = data.items.find((other) => other.id === drag.id);
-      if (drag.kind !== "task" || !moving || Boolean(moving.completed_at) !== done) return null;
-      if (moving.id === item.id) return { save: () => {} };
-      const group = taskGroup(moving, item.list_id, item.section_id).filter((other) => other.id !== moving.id);
-      const place = insertion(event, row, group, item.id);
-      return { mark: place.mark, save: () => moveTask(moving.id, item.list_id, item.section_id, place.before) };
-    });
   }
   return row;
 }
@@ -906,10 +1255,24 @@ function itemRow(item, showPlace) {
 function fillSections(listId, selected) {
   const select = $("edit-section");
   select.replaceChildren(el("option", { value: "", textContent: "(none)" }));
-  for (const section of data.sections.filter((s) => s.list_id === listId).sort(byOrder)) {
-    select.append(el("option", { value: section.id, textContent: section.name }));
+  // The Inbox has no sections, so the picker is hidden when it is the destination.
+  const flat = isInbox(listId);
+  $("edit-section-field").hidden = flat;
+  select.disabled = flat;
+  if (!flat) {
+    for (const section of data.sections.filter((s) => s.list_id === listId).sort(byOrder)) {
+      select.append(el("option", { value: section.id, textContent: section.name }));
+    }
   }
-  select.value = selected || "";
+  select.value = (!flat && selected) || "";
+}
+
+// List choices in sidebar order: Inbox, then top-level lists and folders' lists grouped by folder.
+function listChoices() {
+  const option = (list) => el("option", { value: list.id, textContent: list.name });
+  const home = inbox();
+  return [...(home ? [option(home)] : []), ...entries(null).map((entry) => entry.kind === "list" ? option(entry) :
+    el("optgroup", { label: entry.name }, entries(entry.id).map(option)))];
 }
 
 function openEditor(item) {
@@ -921,8 +1284,7 @@ function openEditor(item) {
   $("edit-remind").value = toLocalInput(item.remind_at);
   $("edit-priority").value = String(item.priority);
   const lists = $("edit-list");
-  lists.replaceChildren(...[...data.lists].sort(byOrder).map(
-    (list) => el("option", { value: list.id, textContent: list.name })));
+  lists.replaceChildren(...listChoices());
   lists.value = item.list_id;
   fillSections(item.list_id, item.section_id);
   $("editor").showModal();
@@ -949,7 +1311,7 @@ $("edit-form").addEventListener("submit", async (event) => {
     notes: $("edit-notes").value,
     priority: Number($("edit-priority").value),
     list_id: $("edit-list").value,
-    section_id: $("edit-section").value || null,
+    section_id: isInbox($("edit-list").value) ? null : $("edit-section").value || null,
   };
   // The inputs only hold minutes. Send a time only when it changed, so saving other fields
   // does not move a reminder by a few seconds and make it fire again.
@@ -986,14 +1348,76 @@ $("new-list").addEventListener("submit", async (event) => {
   event.preventDefault();
   const name = $("new-list-name").value.trim();
   if (!name) return;
+  // New lists go to the end of the top level unless a folder is chosen.
+  const folderId = folderById($("new-list-folder").value) ? $("new-list-folder").value : null;
+  const body = { name, sort_order: nextRank(entries(folderId)) };
+  if (folderId) body.folder_id = folderId;
   let created = null;
   const ok = await act(async () => {
-    created = await api("POST", "/api/lists", { name, sort_order: data.lists.length });
+    created = await api("POST", "/api/lists", body);
   }, "Created list " + name);
   if (ok) {
     $("new-list-name").value = "";
+    if (folderId) setExpanded(folderId, true);
     navigate(created.id);
   }
+});
+
+// ---- Folders. They hold lists, one level deep, and share the top-level order with lists. ----
+
+$("new-folder").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const name = $("new-folder-name").value.trim();
+  if (!name) return;
+  if (await act(() => api("POST", "/api/folders", { name, sort_order: nextRank(entries(null)) }),
+    "Created folder " + name)) {
+    $("new-folder-name").value = "";
+  }
+});
+
+function renameFolder(folder) {
+  const name = (prompt("Rename folder:", folder.name) || "").trim();
+  if (name && name !== folder.name) {
+    act(() => api("PATCH", "/api/folders/" + folder.id, { name }), "Renamed folder to " + name);
+  }
+}
+
+function deleteFolder(folder) {
+  const count = entries(folder.id).length;
+  const lists = count === 1 ? "Its 1 list moves" : "Its " + count + " lists move";
+  if (confirm("Delete folder \"" + folder.name + "\"? " + lists +
+    " to the top level, keeping all sections and tasks.")) {
+    act(() => api("DELETE", "/api/folders/" + folder.id), "Deleted folder " + folder.name);
+  }
+}
+
+let moverList = null;
+
+function openListMover(list) {
+  moverList = list;
+  const select = $("list-mover-folder");
+  select.replaceChildren(el("option", { value: "", textContent: "Top level" }),
+    ...entries(null).filter((entry) => entry.kind === "folder")
+      .map((folder) => el("option", { value: folder.id, textContent: folder.name })));
+  select.value = folderOf(list) || "";
+  $("list-mover-title").textContent = "Move \"" + list.name + "\" to folder";
+  $("list-mover").showModal();
+}
+
+$("list-mover-cancel").addEventListener("click", () => $("list-mover").close());
+$("list-mover").addEventListener("close", () => {
+  const target = moverList && $("list-options-" + moverList.id);
+  if (target) target.focus();
+});
+$("list-mover-form").addEventListener("submit", (event) => {
+  event.preventDefault();
+  const list = moverList;
+  const folderId = $("list-mover-folder").value || null;
+  $("list-mover").close();
+  if (!list || folderId === folderOf(list)) return;
+  // Appends to the end of the chosen folder, or of the top level.
+  if (folderId) setExpanded(folderId, true);
+  moveList(list.id, folderId, null);
 });
 
 $("rename-list").addEventListener("click", () => {
@@ -1012,8 +1436,9 @@ $("delete-list").addEventListener("click", () => {
 });
 
 $("new-section").addEventListener("click", () => {
-  const name = (prompt("New section name:") || "").trim();
   const listId = view;
+  if (isInbox(listId)) return;
+  const name = (prompt("New section name:") || "").trim();
   if (name) {
     const count = data.sections.filter((s) => s.list_id === listId).length;
     act(() => api("POST", "/api/sections", { list_id: listId, name, sort_order: count }), "Added section " + name);

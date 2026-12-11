@@ -1,7 +1,7 @@
 use sqlx::{SqliteConnection, SqlitePool};
 
 use dane_tasks_shared::{
-    CreateListRequest, INBOX_LIST_NAME, List, ListId, Timestamp, UpdateListRequest,
+    CreateListRequest, FolderId, INBOX_LIST_NAME, List, ListId, Timestamp, UpdateListRequest,
 };
 
 use super::{Entity, StoreError, begin_write, conflict_if_duplicate, new_id, required_text};
@@ -30,25 +30,35 @@ pub(crate) async fn create(
 ) -> Result<List, StoreError> {
     let name = required_text(&request.name, EMPTY_NAME)?;
 
-    sqlx::query_as(
-        "INSERT INTO lists (id, name, color, icon, sort_order, created_at)
-         VALUES (?, ?, ?, ?, ?, ?)
+    let mut tx = begin_write(pool).await?;
+    if let Some(folder_id) = &request.folder_id {
+        check_folder(&mut tx, folder_id).await?;
+    }
+
+    let list = sqlx::query_as(
+        "INSERT INTO lists (id, name, color, icon, folder_id, sort_order, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?)
          RETURNING *",
     )
     .bind(new_id::<ListId>())
     .bind(name)
     .bind(request.color)
     .bind(request.icon)
+    .bind(request.folder_id)
     .bind(request.sort_order.unwrap_or(0))
     .bind(Timestamp::now())
-    .fetch_one(pool)
+    .fetch_one(&mut *tx)
     .await
-    .map_err(|error| conflict_if_duplicate(error, DUPLICATE_NAME))
+    .map_err(|error| conflict_if_duplicate(error, DUPLICATE_NAME))?;
+
+    tx.commit().await?;
+    Ok(list)
 }
 
 /// Applies the fields set in `request`.
 ///
-/// Capture files items into the Inbox by name, so the Inbox cannot be renamed.
+/// Capture files items into the Inbox by name, so the Inbox cannot be renamed. The Inbox is
+/// pinned in every client, so it cannot be put in a folder.
 pub(crate) async fn update(
     pool: &SqlitePool,
     id: &ListId,
@@ -62,22 +72,34 @@ pub(crate) async fn update(
     let mut tx = begin_write(pool).await?;
     let current = find(&mut tx, id).await?;
 
+    let is_inbox = current.name == INBOX_LIST_NAME;
     let name = match new_name {
-        Some(name) if current.name == INBOX_LIST_NAME && name != current.name => {
+        Some(name) if is_inbox && name != current.name => {
             return Err(StoreError::Invalid("the Inbox list cannot be renamed"));
         }
         Some(name) => name,
         None => current.name,
     };
 
+    let folder_id = request.folder_id.apply(current.folder_id);
+    if let Some(folder_id) = &folder_id {
+        if is_inbox {
+            return Err(StoreError::Invalid(
+                "the Inbox list cannot be put in a folder",
+            ));
+        }
+        check_folder(&mut tx, folder_id).await?;
+    }
+
     let list = sqlx::query_as(
-        "UPDATE lists SET name = ?, color = ?, icon = ?, sort_order = ?
+        "UPDATE lists SET name = ?, color = ?, icon = ?, folder_id = ?, sort_order = ?
          WHERE id = ?
          RETURNING *",
     )
     .bind(name)
     .bind(request.color.apply(current.color))
     .bind(request.icon.apply(current.icon))
+    .bind(folder_id)
     .bind(request.sort_order.unwrap_or(current.sort_order))
     .bind(id)
     .fetch_one(&mut *tx)
@@ -127,4 +149,10 @@ async fn find(conn: &mut SqliteConnection, id: &ListId) -> Result<List, StoreErr
         .fetch_optional(conn)
         .await?
         .ok_or(StoreError::NotFound(Entity::List))
+}
+
+async fn check_folder(conn: &mut SqliteConnection, id: &FolderId) -> Result<(), StoreError> {
+    super::folders::exists(conn, id)
+        .await?
+        .ok_or(StoreError::NotFound(Entity::Folder))
 }

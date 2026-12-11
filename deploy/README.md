@@ -196,6 +196,14 @@ APP_IMAGE=dane-tasks:previous docker compose up -d --no-deps --no-build --pull n
 
 Keep the task paused until a fixed release is available. If a database restore is necessary, save the live database first and follow step 7: restoring a pre-update copy can discard changes made after that backup.
 
+### Upgrading to the folders release
+
+This release changes the database: it adds list folders and the Apple Reminders import history, and it removes Inbox sections. Tasks in those sections, including old completed ones, stay in Inbox in the same order; only the section headings go away. This can't be undone without a backup.
+
+1. **Back up first.** Run the backup script from step 7 and check that the new file is there. The automatic updater also makes a backup, but keep your own copy of `tasks.db` from before this upgrade.
+2. **Upgrade the server before the apps.** Update the server, then open `/app` in the browser, then install the new iOS build. Older iOS builds keep working against the new server, but they don't show folders and still show Inbox section names they have cached until they refresh. The new iOS build needs the new server for folders, triage, and import.
+3. If the upgraded server won't start, check `docker compose logs app`. To go back, restore the backup from step 1 **and** the previous image together: the old app can't use the upgraded database.
+
 ### Manual upgrade
 
 ```sh

@@ -346,6 +346,7 @@ mod tests {
             name: "Groceries".to_owned(),
             color: None,
             icon: None,
+            folder_id: None,
             sort_order: None,
         };
         let groceries = store::lists::create(&db, list_request)

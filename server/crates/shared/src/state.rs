@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-use crate::{Item, List, Section, Timestamp};
+use crate::{Folder, Item, List, Section, Timestamp};
 
 /// Query string of `GET /api/state`.
 #[derive(Debug, Default, Serialize, Deserialize)]
@@ -13,10 +13,13 @@ pub struct StateQuery {
 
 /// Body of the `GET /api/state` response.
 ///
-/// Holds every list and section, every open item, and items completed since the requested
+/// Holds every folder, list, and section, every open item, and items completed since the requested
 /// time.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StateResponse {
+    /// Older servers leave this out.
+    #[serde(default)]
+    pub folders: Vec<Folder>,
     pub lists: Vec<List>,
     pub sections: Vec<Section>,
     pub items: Vec<Item>,

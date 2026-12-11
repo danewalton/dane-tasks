@@ -1,4 +1,5 @@
 {
+  "folders": [],
   "lists": [
     {
       "id": "01JEZ8K3M4N5P6Q7R8S9T0V1W2",
@@ -6,7 +7,8 @@
       "color": null,
       "icon": null,
       "sort_order": 0,
-      "created_at": "2026-12-01T08:00:00Z"
+      "created_at": "2026-12-01T08:00:00Z",
+      "folder_id": null
     },
     {
       "id": "01JEZ8K3M4N5P6Q7R8S9T0V1W3",
@@ -14,7 +16,8 @@
       "color": "green",
       "icon": "cart",
       "sort_order": 1,
-      "created_at": "2026-12-01T08:05:00Z"
+      "created_at": "2026-12-01T08:05:00Z",
+      "folder_id": null
     }
   ],
   "sections": [

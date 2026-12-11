@@ -1,7 +1,7 @@
 use sqlx::{SqliteConnection, SqlitePool};
 
 use dane_tasks_shared::{
-    CreateSectionRequest, Section, SectionId, Timestamp, UpdateSectionRequest,
+    CreateSectionRequest, INBOX_LIST_NAME, Section, SectionId, Timestamp, UpdateSectionRequest,
 };
 
 use super::{Entity, StoreError, conflict_if_duplicate, new_id, required_text};
@@ -20,6 +20,19 @@ pub(crate) async fn create(
     request: CreateSectionRequest,
 ) -> Result<Section, StoreError> {
     let name = required_text(&request.name, EMPTY_NAME)?;
+
+    // The Inbox is one flat queue.
+    let list_name: Option<String> = sqlx::query_scalar("SELECT name FROM lists WHERE id = ?")
+        .bind(&request.list_id)
+        .fetch_optional(pool)
+        .await?;
+    match list_name {
+        None => return Err(StoreError::NotFound(Entity::List)),
+        Some(list_name) if list_name == INBOX_LIST_NAME => {
+            return Err(StoreError::Invalid("the Inbox list cannot have sections"));
+        }
+        Some(_) => {}
+    }
 
     sqlx::query_as(
         "INSERT INTO sections (id, list_id, name, sort_order, created_at)

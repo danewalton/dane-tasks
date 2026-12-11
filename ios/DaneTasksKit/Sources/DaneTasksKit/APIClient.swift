@@ -148,6 +148,11 @@ public protocol TasksAPI: Sendable {
     func searchItems(query: String) async throws -> ItemSearchResponse
     func capture(_ body: CaptureRequest) async throws -> CaptureResponse
 
+    func createFolder(_ body: NewFolder) async throws -> TaskFolder
+    func updateFolder(id: String, _ body: FolderUpdate) async throws -> TaskFolder
+    /// The server moves the folder's lists to the folder's former top-level place.
+    func deleteFolder(id: String) async throws
+
     func createList(_ body: NewList) async throws -> TaskList
     func updateList(id: String, _ body: ListUpdate) async throws -> TaskList
     func deleteList(id: String) async throws
@@ -165,6 +170,8 @@ public protocol TasksAPI: Sendable {
     func registerDevice(_ body: DeviceRegistration) async throws
     func unregisterDevice(token: String) async throws
     func sendTestPush() async throws -> TestPushResult
+
+    func importReminders(_ body: ImportRemindersRequest) async throws -> ImportRemindersResponse
 }
 
 extension TasksAPI {
@@ -204,6 +211,22 @@ public struct APIClient: TasksAPI {
         try await call("GET", ["api", "items"], query: [
             URLQueryItem(name: "q", value: query.trimmingCharacters(in: .whitespacesAndNewlines)),
         ])
+    }
+
+    public func createFolder(_ body: NewFolder) async throws -> TaskFolder {
+        try await call("POST", ["api", "folders"], body: body)
+    }
+
+    public func updateFolder(id: String, _ body: FolderUpdate) async throws -> TaskFolder {
+        try await call("PATCH", ["api", "folders", id], body: body)
+    }
+
+    public func deleteFolder(id: String) async throws {
+        try await callWithoutResult("DELETE", ["api", "folders", id])
+    }
+
+    public func importReminders(_ body: ImportRemindersRequest) async throws -> ImportRemindersResponse {
+        try await call("POST", ["api", "imports", "reminders"], body: body)
     }
 
     public func createList(_ body: NewList) async throws -> TaskList {

@@ -8,12 +8,74 @@ extension AppState {
         lists.first { $0.name == "Inbox" } ?? lists.first { $0.isInbox }
     }
 
+    /// Every list in sidebar order: Inbox first, then the top level with each
+    /// folder's lists at the folder's place.
     public var sortedLists: [TaskList] {
-        let pinned = inbox?.id
-        return lists.sorted {
-            if ($0.id == pinned) != ($1.id == pinned) { return $0.id == pinned }
-            return ($0.sortOrder, $0.createdAt, $0.id) < ($1.sortOrder, $1.createdAt, $1.id)
+        var result = inbox.map { [$0] } ?? []
+        for entry in sidebarEntries {
+            switch entry {
+            case .folder(let folder): result += lists(inFolder: folder.id)
+            case .list(let list): result.append(list)
+            }
         }
+        return result
+    }
+
+    public func folder(id: String) -> TaskFolder? {
+        folders.first { $0.id == id }
+    }
+
+    /// The folder a list is shown in, or nil at the top level. A list whose
+    /// folder is missing locally shows at the top level so it never disappears.
+    public func effectiveFolderID(of list: TaskList) -> String? {
+        guard !list.isInbox, let id = list.folderID, folder(id: id) != nil else { return nil }
+        return id
+    }
+
+    /// Folders and top-level custom lists mixed in one order. Inbox is pinned
+    /// separately and is not included.
+    public var sidebarEntries: [SidebarEntry] {
+        let inboxID = inbox?.id
+        let entries = folders.map(SidebarEntry.folder)
+            + lists.filter { $0.id != inboxID && effectiveFolderID(of: $0) == nil }.map(SidebarEntry.list)
+        return entries.sorted { $0.rank < $1.rank }
+    }
+
+    public func lists(inFolder folderID: String) -> [TaskList] {
+        let inboxID = inbox?.id
+        return lists
+            .filter { $0.id != inboxID && effectiveFolderID(of: $0) == folderID }
+            .sorted { ($0.sortOrder, $0.createdAt, $0.id) < ($1.sortOrder, $1.createdAt, $1.id) }
+    }
+
+    /// Inbox items as one queue. Inbox has no sections, so any old section ID is ignored.
+    public func inboxItems(includeCompleted: Bool = false) -> [TaskItem] {
+        guard let inboxID = inbox?.id else { return [] }
+        return items
+            .filter { $0.listID == inboxID && (includeCompleted || !$0.isCompleted) }
+            .sorted(by: TaskItem.listOrder)
+    }
+
+    /// Lists a task can move to, grouped for a picker in sidebar order.
+    /// Neighbouring top-level lists share one group with no folder. Folders
+    /// are headings only; empty folders and `excluding` are left out.
+    public func destinationGroups(excluding excludedID: String? = nil) -> [DestinationGroup] {
+        var groups: [DestinationGroup] = []
+        for entry in sidebarEntries {
+            switch entry {
+            case .folder(let folder):
+                let members = lists(inFolder: folder.id).filter { $0.id != excludedID }
+                if !members.isEmpty { groups.append(DestinationGroup(folder: folder, lists: members)) }
+            case .list(let list):
+                guard list.id != excludedID else { continue }
+                if let last = groups.indices.last, groups[last].folder == nil {
+                    groups[last].lists.append(list)
+                } else {
+                    groups.append(DestinationGroup(folder: nil, lists: [list]))
+                }
+            }
+        }
+        return groups
     }
 
     public func list(id: String) -> TaskList? {
@@ -111,6 +173,31 @@ extension AppState {
         }
     }
 
+    /// The server's folder delete: the folder's lists take its top-level place
+    /// in their order, and the whole top level is re-ranked `index - count`.
+    public mutating func removeFolderKeepingLists(id: String) {
+        guard folder(id: id) != nil else { return }
+        let members = lists(inFolder: id).map(\.id)
+        var sequence: [String] = []
+        for entry in sidebarEntries {
+            if case .folder(let folder) = entry, folder.id == id {
+                sequence += members
+            } else {
+                sequence.append(entry.entityID)
+            }
+        }
+        folders.removeAll { $0.id == id }
+        for (index, entityID) in sequence.enumerated() {
+            let rank = index - sequence.count
+            if let i = folders.firstIndex(where: { $0.id == entityID }) {
+                folders[i].sortOrder = rank
+            } else if let i = lists.firstIndex(where: { $0.id == entityID }) {
+                lists[i].sortOrder = rank
+                lists[i].folderID = nil
+            }
+        }
+    }
+
     @discardableResult
     public mutating func removeItem(id: String) -> TaskItem? {
         guard let index = items.firstIndex(where: { $0.id == id }) else { return nil }
@@ -121,6 +208,52 @@ extension AppState {
         guard let index = items.firstIndex(where: { $0.id == id }) else { return }
         change(&items[index])
     }
+}
+
+/// One top-level row in the Lists sidebar.
+public enum SidebarEntry: Hashable, Identifiable, Sendable {
+    case folder(TaskFolder)
+    case list(TaskList)
+
+    /// The folder or list ID, as used for `before` when reordering.
+    public var entityID: String {
+        switch self {
+        case .folder(let folder): folder.id
+        case .list(let list): list.id
+        }
+    }
+
+    public var id: String {
+        switch self {
+        case .folder(let folder): "folder:\(folder.id)"
+        case .list(let list): "list:\(list.id)"
+        }
+    }
+
+    /// The server's top-level order: sort_order, then created_at, then ID.
+    var rank: Rank {
+        switch self {
+        case .folder(let folder): Rank(sortOrder: folder.sortOrder, createdAt: folder.createdAt, id: folder.id)
+        case .list(let list): Rank(sortOrder: list.sortOrder, createdAt: list.createdAt, id: list.id)
+        }
+    }
+
+    struct Rank: Comparable {
+        let sortOrder: Int
+        let createdAt: Date
+        let id: String
+
+        static func < (a: Rank, b: Rank) -> Bool {
+            (a.sortOrder, a.createdAt, a.id) < (b.sortOrder, b.createdAt, b.id)
+        }
+    }
+}
+
+public struct DestinationGroup: Hashable, Identifiable, Sendable {
+    public var folder: TaskFolder?
+    public var lists: [TaskList]
+
+    public var id: String { folder.map { "folder:\($0.id)" } ?? "top:\(lists.first?.id ?? "")" }
 }
 
 extension TaskItem {

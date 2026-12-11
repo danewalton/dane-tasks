@@ -1,4 +1,4 @@
-//! Database reads and writes for lists, sections, items, and device tokens.
+//! Database reads and writes for folders, lists, sections, items, and device tokens.
 //!
 //! HTTP handlers, capture, and the reminder scheduler all go through these functions, so the
 //! rules in `docs/architecture.md` (such as "the Inbox cannot be deleted") hold no matter
@@ -10,6 +10,8 @@ use sqlx::{Sqlite, SqlitePool, Transaction};
 use ulid::Ulid;
 
 pub(crate) mod devices;
+pub(crate) mod folders;
+pub(crate) mod imports;
 pub(crate) mod items;
 pub(crate) mod lists;
 pub(crate) mod reminders;
@@ -36,6 +38,7 @@ pub(crate) enum StoreError {
 /// The kind of record that was not found.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Entity {
+    Folder,
     List,
     Section,
     Item,
@@ -44,6 +47,7 @@ pub(crate) enum Entity {
 impl fmt::Display for Entity {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
+            Self::Folder => "Folder",
             Self::List => "List",
             Self::Section => "Section",
             Self::Item => "Item",

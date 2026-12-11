@@ -14,12 +14,14 @@ struct SettingsView: View {
     @State private var saveMessage: String?
     @State private var isTestingPush = false
     @State private var testPushResult: String?
+    @State private var isImporting = false
 
     var body: some View {
         Form {
             serverSection
             notificationsSection
             syncSection
+            importSection
         }
         .navigationTitle("Settings")
         .onAppear {
@@ -27,6 +29,9 @@ struct SettingsView: View {
         }
         .task {
             await push.refreshAuthorization()
+        }
+        .sheet(isPresented: $isImporting) {
+            ReminderImportView()
         }
     }
 
@@ -196,6 +201,19 @@ struct SettingsView: View {
             .disabled(store.isRefreshing || !settings.isConfigured)
         } header: {
             Text("Sync")
+        }
+    }
+
+    // MARK: - Import
+
+    private var importSection: some View {
+        Section {
+            Button("Import from Apple Reminders…") { isImporting = true }
+                .disabled(!settings.isConfigured)
+        } header: {
+            Text("Apple Reminders")
+        } footer: {
+            Text("Copies the open reminders from one list into Inbox. Running it again from this iPhone skips reminders it already copied. After an iCloud resync, reinstalling Tasks, or importing from another device, the same reminder can be copied twice.")
         }
     }
 

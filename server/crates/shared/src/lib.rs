@@ -7,8 +7,12 @@
 pub use capture::{CaptureRequest, CaptureResponse};
 pub use device::{Environment, RegisterDeviceRequest, TestPushResponse};
 pub use error::{ErrorBody, ErrorCode, ErrorDetail};
+pub use folder::{CreateFolderRequest, Folder, UpdateFolderRequest};
 pub use health::HealthResponse;
-pub use id::{ItemId, ListId, SectionId};
+pub use id::{FolderId, ItemId, ListId, SectionId};
+pub use import::{
+    ImportRemindersRequest, ImportRemindersResponse, ImportedReminder, MAX_REMINDERS_PER_IMPORT,
+};
 pub use item::{
     CreateItemRequest, InvalidPriority, Item, Priority, SearchItemsQuery, SearchItemsResponse,
     SnoozeRequest, UpdateItemRequest,
@@ -22,8 +26,10 @@ pub use timestamp::{Timestamp, TimestampError};
 mod capture;
 mod device;
 mod error;
+mod folder;
 mod health;
 mod id;
+mod import;
 mod item;
 mod list;
 mod patch;
