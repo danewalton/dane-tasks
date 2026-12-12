@@ -131,7 +131,7 @@ struct ItemRowView: View {
         Menu { itemActions } label: {
             Image(systemName: "ellipsis")
                 .font(.body.weight(.semibold))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Color.secondary)
                 .frame(width: 40, height: 40)
                 .contentShape(Rectangle())
         }
@@ -264,7 +264,6 @@ struct ItemRowView: View {
             if let dueAt = item.dueAt {
                 MetaLabel(
                     text: BadgeText.string(for: dueAt, now: now),
-                    systemImage: "calendar",
                     color: isOverdue ? .red : .secondary
                 )
                 .accessibilityLabel("\(isOverdue ? "Overdue, due" : "Due") \(BadgeText.string(for: dueAt, now: now))")
@@ -349,16 +348,18 @@ private struct RowPressStyle: ButtonStyle {
     }
 }
 
-/// A small icon and caption, used for due dates and reminders under a title.
+/// A caption with an optional small icon, used for due dates and reminders under a title.
 struct MetaLabel: View {
     let text: String
-    let systemImage: String
+    var systemImage: String?
     var color: Color = .secondary
 
     var body: some View {
         HStack(spacing: 3) {
-            Image(systemName: systemImage)
-                .font(.caption2)
+            if let systemImage {
+                Image(systemName: systemImage)
+                    .font(.caption2)
+            }
             Text(text)
                 .font(.caption)
                 .lineLimit(1)
