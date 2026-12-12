@@ -7,6 +7,7 @@ use crate::snooze::Snooze;
 const AFTER_HELP: &str = "\
 Examples:
   rem buy milk tomorrow                 Capture text (same as `rem add ...`)
+  rem water plants every Monday         Capture a weekly task; Done creates the next one
   rem add today call mom                Use `add` when the text starts with a command name
   rem today                             Overdue items and items due today
   rem find buy milk                     Search titles and notes across all lists
@@ -100,8 +101,40 @@ pub(crate) enum Command {
         duration: Snooze,
     },
 
+    /// Show or change a task's ordered checklist.
+    Subtask {
+        /// Parent task's short or full ID.
+        task: String,
+
+        #[command(subcommand)]
+        action: Option<SubtaskAction>,
+    },
+
     /// Ask for the server URL, token, and time zone, check them, and save them.
     Init,
+}
+
+#[derive(Debug, Subcommand)]
+pub(crate) enum SubtaskAction {
+    /// Show all subtasks in creation order (the default).
+    List,
+    /// Append an unchecked subtask.
+    Add {
+        #[arg(required = true, trailing_var_arg = true, allow_hyphen_values = true)]
+        title: Vec<String>,
+    },
+    /// Rename a subtask, retaining its checked state.
+    Rename {
+        id: String,
+        #[arg(required = true, trailing_var_arg = true, allow_hyphen_values = true)]
+        title: Vec<String>,
+    },
+    /// Check a subtask without completing its parent.
+    Check { id: String },
+    /// Uncheck a subtask.
+    Uncheck { id: String },
+    /// Remove one subtask.
+    Delete { id: String },
 }
 
 #[cfg(test)]

@@ -225,6 +225,34 @@ final class OrganizationDragTests: XCTestCase {
         try await assertOrder(["bravo", "alpha", "charlie"])
     }
 
+    func testInboxActionsOpenFullDetailsAndPersistSubtasksIndependentlyOfTaskSave() {
+        func openDetails() {
+            app.buttons["Actions for Alpha"].tap()
+            app.buttons["Edit Details"].tap()
+            XCTAssertTrue(app.navigationBars["Details"].waitForExistence(timeout: 3))
+        }
+        func reveal(_ element: XCUIElement) {
+            for _ in 0..<5 where !element.isHittable { app.swipeUp() }
+            XCTAssertTrue(element.isHittable)
+        }
+
+        openDetails()
+        let field = app.textFields["New subtask"]
+        reveal(field)
+        field.tap()
+        field.typeText("Book venue\n")
+        let subtask = app.buttons["Book venue"]
+        XCTAssertTrue(subtask.waitForExistence(timeout: 3))
+        subtask.tap()
+        let checked = NSPredicate(format: "value == %@", "Completed")
+        let updated = XCTNSPredicateExpectation(predicate: checked, object: subtask)
+        XCTAssertEqual(XCTWaiter.wait(for: [updated], timeout: 3), .completed)
+        app.navigationBars.buttons["Cancel"].tap()
+        openDetails()
+        reveal(subtask)
+        XCTAssertEqual(subtask.value as? String, "Completed")
+    }
+
     func testTriageTapsAndNativeSwipesStillWorkFromListsTab() async throws {
         openInboxFromLists()
         text("Alpha").tap()

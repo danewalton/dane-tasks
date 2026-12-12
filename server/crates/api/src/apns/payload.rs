@@ -5,6 +5,7 @@ use serde::Serialize;
 
 use dane_tasks_shared::{ItemId, Priority, Timestamp};
 
+use crate::scheduler::digest::{Digest, PUSH_LIMIT};
 use crate::store::reminders::DueReminder;
 
 /// The iOS app registers its Complete and Snooze buttons under this category.
@@ -26,6 +27,9 @@ pub struct Notification {
     /// Set for item reminders, so the action buttons know which item to change.
     item_id: Option<ItemId>,
 
+    /// Ordered IDs for numbered Done buttons. `Some([])` is the empty daily digest.
+    digest_item_ids: Option<Vec<ItemId>>,
+
     time_sensitive: bool,
     badge: Option<u32>,
 }
@@ -39,8 +43,28 @@ impl Notification {
             subtitle: preview(&reminder.list_name, SUBTITLE_CHARS),
             body: preview(&reminder.notes, BODY_CHARS),
             item_id: Some(reminder.id.clone()),
+            digest_item_ids: None,
             time_sensitive: is_time_sensitive(reminder.priority, Some(reminder.remind_at)),
             badge: Some(badge),
+        }
+    }
+
+    pub(crate) fn digest(digest: &Digest) -> Self {
+        Self {
+            title: digest.heading(),
+            body: Some(digest.body(PUSH_LIMIT)),
+            subtitle: None,
+            item_id: None,
+            digest_item_ids: Some(
+                digest
+                    .entries
+                    .iter()
+                    .take(PUSH_LIMIT)
+                    .map(|e| e.id.clone())
+                    .collect(),
+            ),
+            time_sensitive: false,
+            badge: Some(digest.total()),
         }
     }
 
@@ -52,6 +76,7 @@ impl Notification {
             subtitle: None,
             body: Some("Push notifications from dane-tasks are working.".into()),
             item_id: None,
+            digest_item_ids: None,
             time_sensitive: false,
             badge: None,
         }
@@ -71,6 +96,8 @@ impl Serialize for Notification {
 
             #[serde(skip_serializing_if = "Option::is_none")]
             item_id: Option<&'a ItemId>,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            digest_item_ids: Option<&'a [ItemId]>,
         }
 
         #[derive(Serialize)]
@@ -82,7 +109,7 @@ impl Serialize for Notification {
             badge: Option<u32>,
 
             #[serde(skip_serializing_if = "Option::is_none")]
-            category: Option<&'static str>,
+            category: Option<&'a str>,
 
             #[serde(rename = "interruption-level", skip_serializing_if = "Option::is_none")]
             interruption_level: Option<&'static str>,
@@ -99,6 +126,10 @@ impl Serialize for Notification {
             body: Option<&'a str>,
         }
 
+        let digest_category = self
+            .digest_item_ids
+            .as_ref()
+            .map(|ids| format!("DAILY_DIGEST_{}", ids.len()));
         Payload {
             aps: Aps {
                 alert: Alert {
@@ -108,10 +139,13 @@ impl Serialize for Notification {
                 },
                 sound: "default",
                 badge: self.badge,
-                category: self.item_id.as_ref().map(|_| CATEGORY),
+                category: digest_category
+                    .as_deref()
+                    .or(self.item_id.as_ref().map(|_| CATEGORY)),
                 interruption_level: self.time_sensitive.then_some("time-sensitive"),
             },
             item_id: self.item_id.as_ref(),
+            digest_item_ids: self.digest_item_ids.as_deref(),
         }
         .serialize(serializer)
     }

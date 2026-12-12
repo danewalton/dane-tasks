@@ -298,6 +298,7 @@ public struct NewItem: Encodable, Hashable, Sendable {
     public var notes: String?
     public var dueAt: Date?
     public var remindAt: Date?
+    public var recurrence: TaskRecurrence?
     public var priority: Int?
 
     public init(
@@ -307,6 +308,7 @@ public struct NewItem: Encodable, Hashable, Sendable {
         notes: String? = nil,
         dueAt: Date? = nil,
         remindAt: Date? = nil,
+        recurrence: TaskRecurrence? = nil,
         priority: Int? = nil
     ) {
         self.listID = listID
@@ -315,11 +317,12 @@ public struct NewItem: Encodable, Hashable, Sendable {
         self.notes = notes
         self.dueAt = dueAt
         self.remindAt = remindAt
+        self.recurrence = recurrence
         self.priority = priority
     }
 
     enum CodingKeys: String, CodingKey {
-        case title, notes, priority
+        case title, notes, priority, recurrence
         case listID = "list_id"
         case sectionID = "section_id"
         case dueAt = "due_at"
@@ -335,6 +338,7 @@ public struct ItemUpdate: Encodable, Hashable, Sendable {
     public var sectionID: NullableChange<String>
     public var dueAt: NullableChange<Date>
     public var remindAt: NullableChange<Date>
+    public var recurrence: NullableChange<TaskRecurrence>
     public var priority: Int?
     public var sortOrder: Int?
     public var completedAt: NullableChange<Date>
@@ -346,6 +350,7 @@ public struct ItemUpdate: Encodable, Hashable, Sendable {
         sectionID: NullableChange<String> = .unchanged,
         dueAt: NullableChange<Date> = .unchanged,
         remindAt: NullableChange<Date> = .unchanged,
+        recurrence: NullableChange<TaskRecurrence> = .unchanged,
         priority: Int? = nil,
         sortOrder: Int? = nil,
         completedAt: NullableChange<Date> = .unchanged
@@ -356,6 +361,7 @@ public struct ItemUpdate: Encodable, Hashable, Sendable {
         self.sectionID = sectionID
         self.dueAt = dueAt
         self.remindAt = remindAt
+        self.recurrence = recurrence
         self.priority = priority
         self.sortOrder = sortOrder
         self.completedAt = completedAt
@@ -370,6 +376,7 @@ public struct ItemUpdate: Encodable, Hashable, Sendable {
         if edited.sectionID != original.sectionID { sectionID = NullableChange(edited.sectionID) }
         if edited.dueAt != original.dueAt { dueAt = NullableChange(edited.dueAt) }
         if edited.remindAt != original.remindAt { remindAt = NullableChange(edited.remindAt) }
+        if edited.recurrence != original.recurrence { recurrence = NullableChange(edited.recurrence) }
         if edited.priority != original.priority { priority = edited.priority }
         if edited.sortOrder != original.sortOrder { sortOrder = edited.sortOrder }
         if edited.completedAt != original.completedAt { completedAt = NullableChange(edited.completedAt) }
@@ -377,7 +384,7 @@ public struct ItemUpdate: Encodable, Hashable, Sendable {
     }
 
     enum CodingKeys: String, CodingKey {
-        case title, notes, priority
+        case title, notes, priority, recurrence
         case listID = "list_id"
         case sectionID = "section_id"
         case dueAt = "due_at"
@@ -394,6 +401,7 @@ public struct ItemUpdate: Encodable, Hashable, Sendable {
         try c.encode(sectionID, forKey: .sectionID)
         try c.encode(dueAt, forKey: .dueAt)
         try c.encode(remindAt, forKey: .remindAt)
+        try c.encode(recurrence, forKey: .recurrence)
         try c.encodeIfPresent(priority, forKey: .priority)
         try c.encodeIfPresent(sortOrder, forKey: .sortOrder)
         try c.encode(completedAt, forKey: .completedAt)
@@ -411,11 +419,22 @@ public struct ItemUpdate: Encodable, Hashable, Sendable {
         // Server rule: a new remind_at clears notified_at so the reminder fires again.
         if newRemindAt != item.remindAt, newRemindAt != nil { result.notifiedAt = nil }
         result.remindAt = newRemindAt
+        result.recurrence = recurrence.apply(to: item.recurrence)
         if let priority { result.priority = priority }
         if let sortOrder { result.sortOrder = sortOrder }
         result.completedAt = completedAt.apply(to: item.completedAt)
         result.updatedAt = now
         return result
+    }
+}
+
+public struct SubtaskUpdate: Encodable, Hashable, Sendable {
+    public var title: String?
+    public var completed: Bool?
+
+    public init(title: String? = nil, completed: Bool? = nil) {
+        self.title = title
+        self.completed = completed
     }
 }
 

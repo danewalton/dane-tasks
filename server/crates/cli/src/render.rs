@@ -82,7 +82,7 @@ impl<'a> View<'a> {
             column.set_constraint(ColumnConstraint::LowerBoundary(Width::Fixed(8)));
         }
         for item in items {
-            let title = if item.priority > Priority::NONE {
+            let mut title = if item.priority > Priority::NONE {
                 format!(
                     "{} {}",
                     "!".repeat(usize::from(u8::from(item.priority))),
@@ -91,6 +91,9 @@ impl<'a> View<'a> {
             } else {
                 item.title.clone()
             };
+            if let Some(rule) = item.recurrence {
+                title.push_str(&format!(" (repeats {rule})"));
+            }
             let mut cells = vec![
                 ShortId::new(item.id.as_str()).to_string(),
                 title,

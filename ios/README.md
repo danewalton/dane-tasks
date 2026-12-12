@@ -26,6 +26,8 @@ ios/
 │   │   └── SampleData.swift     # preview data
 │   └── Tests/DaneTasksKitTests/ # fixtures copied from docs/architecture.md
 ├── DaneTasksWidgets/        # Home Screen and Lock Screen widgets
+├── DaneTasksShare/          # Share sheet for text and web links
+├── ShareShared/             # Keychain connection for app + share sheet, never widgets
 ├── WidgetShared/            # widget snapshot file and check-off action
 └── DaneTasks/               # iOS app target
     ├── App/                 # @main app, AppDelegate + notification handling
@@ -67,6 +69,22 @@ Open Tasks and let it sync once. Then touch and hold the Home Screen, choose **E
 
 The widgets use the app's last sync; they don't contact your server or store your token. Today rolls over at local midnight. Open Tasks to fetch changes made on another device. Removing the token or switching connections clears the widget data.
 
+## Share to Inbox
+
+Open Tasks and let Inbox refresh once. In Safari or another app, tap **Share → Add to Tasks** (under **More** if it isn't pinned yet). Share one web link or selected text, edit the suggested title and notes, then **Save**. A link stays in the notes even if you rename the task. Long or multi-line text is preserved in the notes. **Cancel** sends nothing.
+
+The share sheet creates one literal Inbox task, without running the capture parser. It waits for the server to confirm; it does not append to the app’s offline queue. If the connection drops during saving, check Inbox before retrying. Open Tasks to refresh the app and widgets. A missing token, a connection change, or an Inbox that hasn’t synced yet won’t silently save to another server.
+
+## Siri, Shortcuts and Action Button
+
+In **Shortcuts → Apps → Tasks**, choose:
+
+- **Add Task**: type, dictate or pass text, such as “Buy milk tomorrow at 9.” It uses the same server parser as Quick Capture and reports what was added.
+- **Show Today**: opens the Today tab, or Settings if Tasks hasn’t been set up.
+- **Complete Task**: search open tasks by title and pick one, or use **Ask Each Time**. The list, section and due date help distinguish matching titles. A saved choice won’t switch to a different server’s task if you reconnect.
+
+Try “Add a task in Tasks,” “Show today in Tasks,” or “Complete a task in Tasks” with Siri. On an iPhone with an Action Button, save a shortcut containing one of these actions and select it under **Settings → Action Button → Shortcut**. No URL, token or Authorization header belongs in the shortcut. Add and Complete need a live server; Show Today can display the app’s cached list. iOS requires authentication for these actions.
+
 ## Import from Apple Reminders
 
 **Settings → Import from Apple Reminders…** copies the open reminders from one Apple Reminders list into Inbox, once.
@@ -103,8 +121,9 @@ Run `xcodegen generate` again after adding or removing files.
    Use your 10-character Team ID from the Apple Developer portal. The bundle ID must match `APNS_BUNDLE_ID` on the server.
 2. Regenerate the project (`xcodegen generate`).
 3. The entitlements file already turns on **Push Notifications** (`aps-environment`) and **Time Sensitive Notifications** (the server sends `interruption-level: time-sensitive`). With automatic signing, Xcode adds both capabilities to the App ID the first time you build for a device. If it doesn't, enable them for the App ID under Certificates, Identifiers & Profiles, or in Xcode under **Signing & Capabilities**.
-4. Both **DaneTasks** and **DaneTasksWidgets** need the same **App Groups** capability: `group.<app bundle ID>` (for example `group.com.yourname.danetasks`). The widget's bundle ID is `<app bundle ID>.widgets`. If automatic signing can't create these, register the widget App ID and the group in your developer account, assign the group to both App IDs, and refresh both provisioning profiles.
-5. Build and run on a physical iPhone. The Simulator can't get real APNs tokens.
+4. **DaneTasks**, **DaneTasksWidgets** (`<app bundle ID>.widgets`) and **DaneTasksShare** (`<app bundle ID>.share`) need the same **App Groups** capability: `group.<app bundle ID>`. This contains the small widget snapshot and Inbox ID, not credentials, drafts, or the offline queue.
+5. Enable **Keychain Sharing** for the app and share extension only, using `$(AppIdentifierPrefix)<app bundle ID>.share-connection`. The app also keeps its original default Keychain group first so existing installations can migrate their token on launch. Migration writes the new device-only Keychain record before deleting the private legacy entry. It binds the URL, token and connection identifier together. **Do not add this Keychain group to the widget.** If automatic signing fails, register the extension IDs, assign the capabilities, and refresh the respective profiles.
+6. Build and run on a physical iPhone. The Simulator can't get real APNs tokens.
 
 `aps-environment` is `development` in the file. When you archive for TestFlight or the App Store, Xcode switches it to `production`. Debug builds register their token with `"environment": "sandbox"`. Release builds, including TestFlight, use `"production"`.
 
@@ -124,7 +143,7 @@ You need Xcode signed in to your Apple account (Xcode → Settings → Accounts)
 
 ## First run
 
-1. Open **Settings**, enter the server address (for example `https://tasks.example.com`) and the `API_TOKEN`, then tap **Save**.
+1. Open **Settings**, enter the server address (for example `https://tasks.example.com`) and the `API_TOKEN`, then tap **Save**. You can leave the token blank to keep it for the same server. Enter a token explicitly when changing to another address.
 2. Notifications are not requested on first launch. After saving both server URL and token, allow notifications when asked, or use **Register for Notifications** explicitly. Already-authorized installations register with APNs on later launches without prompting. The app sends its device token to `POST /api/devices`.
 3. Tap **Send Test Push**. The app shows `sent / failed / removed`, or a note that push is turned off on the server (`apns_disabled`).
 
@@ -173,6 +192,10 @@ docker run --rm -v "$PWD":/pkg:ro -w /pkg swift:6.1 swift test --scratch-path /t
 
 The app target (SwiftUI, UserNotifications, Keychain) only builds in Xcode.
 
-## Later (v2)
+`TaskEntryTests` cover shared text/link conversion, old or mismatching Inbox snapshots, capture encoding, and selecting between duplicate task titles across connections. Before shipping a signed build, test upgrading with an existing token, sharing a Safari link and Notes text, cancellation, offline/rejected saves, removing the token while the sheet is open, and completing a task from Shortcuts with Tasks not running. Verify Siri discovery, Show Today navigation, Action Button invocation and widget isolation on an iPhone.
 
-A capture App Intent and a Share Extension could reuse `DaneTasksKit`. The widgets already share a small snapshot through an App Group. Their check-off action runs in the app, so the Keychain token, full cache, and offline queue stay private to Tasks.
+## Task details: repeats and subtasks
+
+Choose **Repeat** in the **Add Item** bar, or open a task’s **Details** (in Inbox: **… → Edit Details**). Choose **Daily**, **Weekdays**, **Weekly**, or **Monthly**; choose **Never** and tap **Save** to stop repeating. Task rows show the saved rule. Checking off a repeating task completes that occurrence. The server creates the next one; offline, the check-off waits in the outbox and the next occurrence appears after sync.
+
+In **Details → Subtasks**, enter a title and tap **Add**. Tap a subtask to check or uncheck it, or use its **…** menu to rename or delete it. Subtasks save immediately, independently of **Save** or **Cancel** for the parent task. They need a server connection. If a save fails, pull down to refresh or tap **Reload Subtasks** to see what reached the server before editing again. The app never resends a failed addition automatically. On a capture waiting to sync, subtasks become available once the server creates the task.

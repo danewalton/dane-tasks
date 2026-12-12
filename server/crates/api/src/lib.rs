@@ -16,6 +16,7 @@ mod auth;
 mod dates;
 mod error;
 mod extract;
+mod recurrence;
 mod routes;
 mod store;
 mod webhooks;

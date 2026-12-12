@@ -98,6 +98,18 @@ final class SnoozeDatesTests: XCTestCase {
 }
 
 final class ReminderNotificationTests: XCTestCase {
+    func testDigestButtonsUseDisplayedIDsAndIgnoreInvalidPayloads() throws {
+        let payload = try XCTUnwrap(JSONSerialization.jsonObject(with: Fixture.data("apns_digest_payload")) as? [String: Any])
+        let aps = try XCTUnwrap(payload["aps"] as? [String: Any])
+        let category = try XCTUnwrap(aps["category"] as? String)
+        let ids = try XCTUnwrap(DigestNotification.itemIDs(category: category, userInfo: payload))
+        XCTAssertEqual(DigestNotification.itemID(for: "DIGEST_DONE_2", in: ids), "01JF0B2C3D4E5F6G7H8J9K0M1P")
+        XCTAssertNil(DigestNotification.itemID(for: "DIGEST_DONE_3", in: ids))
+        XCTAssertNil(DigestNotification.itemIDs(category: "DAILY_DIGEST_1", userInfo: payload))
+        XCTAssertNil(DigestNotification.itemIDs(category: category, userInfo: ["digest_item_ids": ["id", ""]]))
+        XCTAssertEqual(DigestNotification.itemIDs(category: "DAILY_DIGEST_0", userInfo: ["digest_item_ids": []]), [])
+    }
+
     func testReadsItemIDFromPayload() throws {
         let payload = try XCTUnwrap(JSONSerialization.jsonObject(with: Fixture.data("apns_payload")) as? [String: Any])
         var userInfo: [AnyHashable: Any] = [:]

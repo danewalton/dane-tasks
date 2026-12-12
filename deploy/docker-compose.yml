@@ -31,10 +31,13 @@ services:
       BIND_ADDR: 0.0.0.0:8080
       DATABASE_URL: sqlite:///data/tasks.db?mode=rwc
       API_TOKEN: ${API_TOKEN:?set API_TOKEN in .env}
+      CAPTURE_TOKEN: ${CAPTURE_TOKEN:-}
+      CALENDAR_FEED_TOKEN: ${CALENDAR_FEED_TOKEN:-}
       LLM_API_BASE: ${LLM_API_BASE:?set LLM_API_BASE in .env}
       LLM_API_KEY: ${LLM_API_KEY:?set LLM_API_KEY in .env}
       LLM_MODEL: ${LLM_MODEL:-}
       DEFAULT_TIMEZONE: ${DEFAULT_TIMEZONE:-}
+      DAILY_DIGEST_TIME: ${DAILY_DIGEST_TIME:-}
       APNS_KEY_PATH: ${APNS_KEY_PATH:-}
       APNS_KEY_ID: ${APNS_KEY_ID:-}
       APNS_TEAM_ID: ${APNS_TEAM_ID:-}

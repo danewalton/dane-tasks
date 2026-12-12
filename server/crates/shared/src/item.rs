@@ -17,6 +17,8 @@ pub struct Item {
 
     pub due_at: Option<Timestamp>,
 
+    pub recurrence: Option<Recurrence>,
+
     /// When to send a push notification.
     pub remind_at: Option<Timestamp>,
 
@@ -31,6 +33,28 @@ pub struct Item {
 
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
+}
+
+/// Calendar cadence, evaluated in the time zone where the schedule was set.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+#[cfg_attr(feature = "sqlx", derive(sqlx::Type), sqlx(rename_all = "lowercase"))]
+pub enum Recurrence {
+    Daily,
+    Weekdays,
+    Weekly,
+    Monthly,
+}
+
+impl std::fmt::Display for Recurrence {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Daily => "daily",
+            Self::Weekdays => "weekdays",
+            Self::Weekly => "weekly",
+            Self::Monthly => "monthly",
+        })
+    }
 }
 
 /// Query string of `GET /api/items`.
@@ -99,6 +123,9 @@ pub struct CreateItemRequest {
     pub due_at: Option<Timestamp>,
 
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub recurrence: Option<Recurrence>,
+
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub remind_at: Option<Timestamp>,
 
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -126,6 +153,9 @@ pub struct UpdateItemRequest {
 
     #[serde(default, skip_serializing_if = "Patch::is_unchanged")]
     pub due_at: Patch<Timestamp>,
+
+    #[serde(default, skip_serializing_if = "Patch::is_unchanged")]
+    pub recurrence: Patch<Recurrence>,
 
     #[serde(default, skip_serializing_if = "Patch::is_unchanged")]
     pub remind_at: Patch<Timestamp>,

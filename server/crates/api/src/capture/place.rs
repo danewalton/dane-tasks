@@ -4,12 +4,13 @@
 //! and sections, text is trimmed and cut to a safe length, and bad times or priorities are
 //! dropped instead of failing the whole capture.
 
-use chrono::{NaiveDate, NaiveDateTime, NaiveTime, TimeZone as _, Utc};
+use chrono::{DateTime, NaiveDate, NaiveDateTime, NaiveTime, TimeZone as _, Utc};
 use chrono_tz::Tz;
 
 use dane_tasks_shared::{List, ListId, Priority, Section, SectionId, Timestamp};
 
 use super::ParsedItem;
+use super::cadence::Phrase;
 use crate::store::items::NewItem;
 
 /// Most items one capture can create. A runaway reply cannot flood the lists.
@@ -62,13 +63,35 @@ impl<'a> Places<'a> {
 pub(super) fn new_items(
     parsed: Vec<ParsedItem>,
     places: &Places<'_>,
-    timezone: Tz,
+    now: DateTime<Tz>,
     raw_input: &str,
 ) -> Vec<NewItem> {
+    let timezone = now.timezone();
+    // Don't apply a cadence in the raw text to every item of a split capture.
+    let single = (parsed.len() == 1)
+        .then(|| Phrase::find(raw_input))
+        .flatten();
     parsed
         .into_iter()
         .filter_map(|item| {
-            let title = clean_title(&item.title)?;
+            let title_phrase = Phrase::find(&item.title);
+            let title = title_phrase
+                .as_ref()
+                .and_then(|phrase| clean_title(&phrase.without(&item.title)))
+                .or_else(|| clean_title(&item.title))?;
+            let phrase = single.as_ref().or(title_phrase.as_ref());
+            let parsed_due = item
+                .due_at
+                .as_deref()
+                .and_then(|text| to_utc(text, timezone));
+            let parsed_reminder = item
+                .remind_at
+                .as_deref()
+                .and_then(|text| to_utc(text, timezone));
+            let (due_at, remind_at) = phrase.map_or((parsed_due, parsed_reminder), |p| {
+                p.times(parsed_due, parsed_reminder, now)
+            });
+            let rule = phrase.map(|p| p.rule).or(item.recurrence);
             let (list_id, section_id) = places.find(item.list.as_deref(), item.section.as_deref());
             Some(NewItem {
                 list_id,
@@ -76,14 +99,9 @@ pub(super) fn new_items(
                 title,
                 notes: truncate(item.notes.trim(), MAX_NOTES_CHARS).to_owned(),
                 raw_input: Some(raw_input.to_owned()),
-                due_at: item
-                    .due_at
-                    .as_deref()
-                    .and_then(|text| to_utc(text, timezone)),
-                remind_at: item
-                    .remind_at
-                    .as_deref()
-                    .and_then(|text| to_utc(text, timezone)),
+                recurrence: rule.map(|rule| (rule, timezone)),
+                due_at,
+                remind_at,
                 priority: priority(item.priority),
             })
         })
@@ -95,7 +113,7 @@ pub(super) fn new_items(
 ///
 /// The title is the first line, cut to a short length. When that loses anything, the full
 /// text also goes in `notes` so it shows in every client.
-pub(super) fn fallback(raw_input: &str, inbox: ListId) -> NewItem {
+pub(super) fn fallback(raw_input: &str, inbox: ListId, now: DateTime<Tz>) -> NewItem {
     let text = raw_input.trim();
     let title = text
         .lines()
@@ -107,14 +125,22 @@ pub(super) fn fallback(raw_input: &str, inbox: ListId) -> NewItem {
         text.to_owned()
     };
 
+    let phrase = Phrase::find(text);
+    let (due_at, remind_at) = phrase
+        .as_ref()
+        .map_or((None, None), |p| p.times(None, None, now));
+    let title = Phrase::find(&title)
+        .and_then(|p| clean_title(&p.without(&title)))
+        .unwrap_or(title);
     NewItem {
         list_id: inbox,
         section_id: None,
         title,
         notes,
         raw_input: Some(raw_input.to_owned()),
-        due_at: None,
-        remind_at: None,
+        due_at,
+        remind_at,
+        recurrence: phrase.map(|p| (p.rule, now.timezone())),
         priority: Priority::NONE,
     }
 }
@@ -269,7 +295,12 @@ mod tests {
             },
         ];
 
-        let items = new_items(parsed, &places, LA, "raw");
+        let items = new_items(
+            parsed,
+            &places,
+            chrono::Utc::now().with_timezone(&LA),
+            "raw",
+        );
 
         let summary: Vec<_> = items
             .iter()
@@ -304,7 +335,16 @@ mod tests {
             })
             .collect();
 
-        assert_eq!(new_items(parsed, &places, LA, "raw").len(), MAX_ITEMS);
+        assert_eq!(
+            new_items(
+                parsed,
+                &places,
+                chrono::Utc::now().with_timezone(&LA),
+                "raw"
+            )
+            .len(),
+            MAX_ITEMS
+        );
     }
 
     #[test]

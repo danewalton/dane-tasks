@@ -16,6 +16,7 @@ pub(crate) mod items;
 pub(crate) mod lists;
 pub(crate) mod reminders;
 pub(crate) mod sections;
+pub(crate) mod subtasks;
 
 /// A store call that could not complete.
 #[derive(Debug, thiserror::Error)]
@@ -42,6 +43,7 @@ pub(crate) enum Entity {
     List,
     Section,
     Item,
+    Subtask,
 }
 
 impl fmt::Display for Entity {
@@ -51,6 +53,7 @@ impl fmt::Display for Entity {
             Self::List => "List",
             Self::Section => "Section",
             Self::Item => "Item",
+            Self::Subtask => "Subtask",
         })
     }
 }

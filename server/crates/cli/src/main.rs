@@ -14,6 +14,7 @@ mod init;
 mod render;
 mod short_id;
 mod snooze;
+mod subtasks;
 mod undo;
 
 #[tokio::main(flavor = "current_thread")]

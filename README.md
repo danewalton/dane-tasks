@@ -65,12 +65,17 @@ Enter your server URL (for example, `https://tasks.yourdomain.com`), your server
 | Command | What it does |
 |---|---|
 | `rem buy milk tomorrow` | Turn natural-language text into one or more tasks. |
+| `rem "Water plants every Monday at 9am"` | Create a weekly task. Completing it schedules the next one. |
 | `rem add today call mom` | Capture text that starts with a command name, such as `today`. |
 | `rem today` | Show overdue tasks and tasks due today, earliest first. |
 | `rem find buy milk` | Search titles and notes across all lists for one literal substring (ASCII case-insensitive). Includes open tasks and tasks completed in the last 30 days, open first. |
 | `rem inbox` | Show open tasks in Inbox. |
 | `rem ls` | Show lists and their open-task counts. Inbox comes first, then every list in sidebar order; folders aren't shown. |
 | `rem ls Shopping` | Show one list's open tasks, grouped by section. List names ignore case. |
+| `rem subtask <task>` | Show a task's ordered checklist, including checked subtasks and their short IDs. |
+| `rem subtask <task> add <title>` | Append an unchecked subtask. |
+| `rem subtask <task> check <id>` / `uncheck <id>` | Check or uncheck a subtask without changing its parent. |
+| `rem subtask <task> rename <id> <title>` / `delete <id>` | Rename or delete one subtask. |
 | `rem done <id>` | Complete a task using its displayed short ID. |
 | `rem snooze <id> 30m` | Move the reminder to 30 minutes from now. Also accepts `2h`, `1d`, or `tomorrow` (9 AM local time). |
 | `rem undo` | Delete tasks created by the last CLI capture. Does not undo completion or snooze. |
@@ -116,6 +121,8 @@ The browser has a warm sidebar, red accents, and simple task rows, with light an
 - The [iOS app](ios/README.md) works the same way, and can also copy a list from Apple Reminders into Inbox. Today stays sorted by date on both.
 - Order is saved on the server and survives a reload. New tasks follow manually arranged tasks. Completed tasks stay after open tasks; moving a task does not change whether it is done. Today stays sorted by date.
 - Task options also include edit, snooze, and delete. Use the checkbox to complete or reopen a task, and **Show completed** to see tasks completed in the last 30 days.
+- To repeat a task, open **Edit**, choose a due date and a **Repeat** schedule, and save. Checking it off creates the next occurrence. Choose **Never** on the open occurrence to stop repeating.
+- Choose **Subtasks** in a task's options to break it into steps. Add a step with Return, check it off, rename it, or delete it. Each change saves immediately; checking a step doesn't complete its parent task.
 - **Search all tasks** searches the server across all lists, matching one trimmed literal substring in titles or notes (ASCII case-insensitive). Results always include matching tasks completed in the last 30 days, even with **Show completed** off. Results keep server order; edit or move them through task options, or clear search/open a list to return to normal ordering controls. Request failures are shown as errors, not empty results.
 - Keyboard shortcuts: `n` focuses quick add, `/` focuses search, `g` then `i` opens Inbox, `g` then `t` opens Today, and `?` shows help. Finish `g` sequences within one second. Shortcuts pause while typing, during saves, and in dialogs; modified, repeated, and IME key events are ignored (Shift+`?` opens help). **Shortcuts** also opens help without a keyboard.
 
@@ -123,15 +130,31 @@ Ordering saves one change at a time. If a save fails, the page reports it and re
 
 Browser UI tests run with `node --test server/crates/api/tests/app-ui.test.cjs` from the repository root; no Node packages are required.
 
+## Get a morning summary
+
+Set `DAILY_DIGEST_TIME` on the server (for example `08:00`) to receive the day's due and overdue tasks in Telegram or iOS notifications. Use the Done buttons to check tasks off without opening the app. The digest is off by default. See [daily digest setup and timing](docs/daily-digest.md).
+
+## Subscribe in Apple Calendar
+
+See your open tasks with due dates in Calendar without giving Calendar access to the rest of the app.
+
+1. Generate a new secret with `openssl rand -hex 32`. Set `CALENDAR_FEED_TOKEN` to it in the server environment and restart the server (with Compose, recreate the app container).
+2. In Calendar, choose **Add Subscription Calendar** on iPhone or **File → New Calendar Subscription** on Mac. Enter `https://<your-server>/calendar/<CALENDAR_FEED_TOKEN>.ics`, replacing both placeholders. Subscribe rather than importing a downloaded file so it stays up to date.
+3. If you want it on Apple Watch too, make sure the subscribed calendar is selected in the Watch app's Calendar settings.
+
+Calendar chooses when to refresh. Each event shows the title and due time, not notes or reminders. Completed and deleted tasks disappear on the next refresh. For a repeating task, only the current open occurrence appears.
+
+**Keep the link private.** Anyone who has it can read those titles and times, but cannot change your tasks. Never put your main API token in the URL. Keep calendar URLs out of proxy logs and analytics. To revoke the link, change or remove `CALENDAR_FEED_TOKEN` and restart the server; subscribe again with the new link.
+
 ## Capture with an Apple Shortcut
 
-Use this from Siri, a Home Screen button, or an iPhone's Action Button:
+With the iOS app installed, use its built-in Shortcuts actions. For an HTTP shortcut without the app, first generate a separate `CAPTURE_TOKEN` with `openssl rand -hex 32`, set it on the server, and restart:
 
 1. In **Shortcuts**, create a shortcut named **Capture task**.
 2. Add **Ask for Input**, choose **Text**, and set the prompt to “What do you need to do?”
 3. Add **Get Contents of URL** with `https://<your-server>/api/capture`. Use your HTTPS server address, not `/quick-add`.
 4. Expand the action's options. Set **Method** to **POST**, and add these **Headers**:
-   - `Authorization`: `Bearer <your-API_TOKEN>`
+   - `Authorization`: `Bearer <your-CAPTURE_TOKEN>`
    - `Content-Type`: `application/json`
 5. Set **Request Body** to **JSON** and add three **Text** fields:
    - `text`: select the **Provided Input** variable from **Ask for Input** (not the words “Provided Input”).
@@ -140,7 +163,7 @@ Use this from Siri, a Home Screen button, or an iPhone's Action Button:
 6. Add **Show Result** with the response from **Get Contents of URL**. Run it once and confirm the task appears in the app. A successful response contains `items`; a `warning` means the text was saved but could not be fully parsed. An `error` or connection failure needs attention, so don't assume it saved.
 7. Say “Siri, Capture task” to run it. You can also use the shortcut's menu to **Add to Home Screen**, or choose it under **Settings → Action Button → Shortcut** on a supported iPhone.
 
-**Keep it private:** `API_TOKEN` is the same full-access token used by the app. It can read, change, and delete all your tasks, not just capture text. Anyone who receives this shortcut with the token can do the same. Do not share or publish the token or a shortcut containing it. If it leaks, replace the server's `API_TOKEN` and update your clients.
+**Keep it private:** `CAPTURE_TOKEN` can add tasks, not browse or change existing ones. Don't share a shortcut containing it. To revoke it, replace or remove the token and restart the server. Older shortcuts that use `API_TOKEN` still work but grant full access; switch them to the capture token.
 
 ## Where to start
 

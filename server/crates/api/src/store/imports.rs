@@ -54,6 +54,7 @@ pub(crate) async fn import_reminders(
                 notes: reminder.notes.unwrap_or_default(),
                 raw_input: None,
                 due_at: reminder.due_at,
+                recurrence: None,
                 remind_at: None,
                 priority: reminder.priority.unwrap_or_default(),
             },

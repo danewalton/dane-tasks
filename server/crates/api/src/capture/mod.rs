@@ -24,7 +24,7 @@ use chrono_tz::Tz;
 use serde::Deserialize;
 use sqlx::SqlitePool;
 
-use dane_tasks_shared::{CaptureRequest, CaptureResponse};
+use dane_tasks_shared::{CaptureRequest, CaptureResponse, Recurrence};
 
 use crate::error::{ApiError, ErrorChain};
 use crate::store::{self, StoreError};
@@ -32,6 +32,7 @@ use crate::store::{self, StoreError};
 pub(crate) use openai::OpenAiParser;
 pub(crate) use place::truncate;
 
+mod cadence;
 mod openai;
 mod place;
 
@@ -98,6 +99,9 @@ pub struct ParsedItem {
 
     #[serde(default)]
     pub remind_at: Option<String>,
+
+    #[serde(default)]
+    pub recurrence: Option<Recurrence>,
 
     /// Should be 0 to 3. Other values become 0.
     #[serde(default)]
@@ -191,10 +195,10 @@ pub(crate) async fn run(
             let lists = store::lists::all(&mut tx).await?;
             let sections = store::sections::all(&mut tx).await?;
             let places = place::Places::new(&inbox.id, &lists, &sections);
-            let items = place::new_items(parsed, &places, timezone, &request.text);
+            let items = place::new_items(parsed, &places, input.now, &request.text);
             if items.is_empty() {
                 tracing::warn!(source, "LLM found no items; saving the text to Inbox");
-                let item = place::fallback(&request.text, inbox.id);
+                let item = place::fallback(&request.text, inbox.id, input.now);
                 (vec![item], Some(NO_ITEMS_WARNING.to_owned()))
             } else {
                 (items, None)
@@ -206,7 +210,7 @@ pub(crate) async fn run(
                 error = %ErrorChain(&error),
                 "capture parsing failed; saving the text to Inbox"
             );
-            let item = place::fallback(&request.text, inbox.id);
+            let item = place::fallback(&request.text, inbox.id, input.now);
             let warning = format!("{error}; saved the text to Inbox as one item");
             (vec![item], Some(warning))
         }

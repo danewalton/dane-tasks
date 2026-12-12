@@ -1,6 +1,10 @@
 import DaneTasksKit
 import SwiftUI
 
+enum TaskDetailField: Hashable {
+    case title, notes, newSubtask, subtaskName
+}
+
 /// Edits one task. Saving sends only the changed fields (`PATCH /api/items/:id`).
 struct ItemEditorSheet: View {
     @Environment(TaskStore.self) private var store
@@ -10,15 +14,15 @@ struct ItemEditorSheet: View {
 
     let itemID: String
 
-    private enum Field: Hashable {
-        case title, notes
-    }
-
     @State private var original: TaskItem?
     @State private var draft: TaskItem?
+    @State private var checklist: SubtaskChecklist?
+    @State private var isSaving = false
     @State private var isConfirmingDelete = false
     @State private var isConfirmingDiscard = false
-    @FocusState private var focus: Field?
+    @FocusState private var focus: TaskDetailField?
+
+    private var isWriting: Bool { isSaving || checklist?.isSaving == true }
 
     var body: some View {
         NavigationStack {
@@ -42,11 +46,12 @@ struct ItemEditorSheet: View {
                             dismiss()
                         }
                     }
+                    .disabled(isWriting)
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Save") { save() }
                         .fontWeight(.semibold)
-                        .disabled(!canSave)
+                        .disabled(!canSave || isWriting)
                 }
                 ToolbarItemGroup(placement: .keyboard) {
                     Spacer()
@@ -59,7 +64,7 @@ struct ItemEditorSheet: View {
             }
         }
         // Swiping the sheet away would lose edits without asking.
-        .interactiveDismissDisabled(isDirty)
+        .interactiveDismissDisabled(isDirty || isWriting)
         .storeAlert()
         .onAppear(perform: loadIfNeeded)
         .onChange(of: store.state.item(id: itemID)) { _, _ in
@@ -98,6 +103,11 @@ struct ItemEditorSheet: View {
 
             Section {
                 reminderRow(item.remindAt)
+                RecurrencePicker(selection: item.recurrence)
+            } footer: {
+                if item.wrappedValue.recurrence != nil {
+                    Text("Completing this task creates its next occurrence.")
+                }
             }
 
             Section("Priority") {
@@ -132,6 +142,12 @@ struct ItemEditorSheet: View {
                 }
             }
 
+            if let checklist {
+                SubtaskSection(checklist: checklist, focus: $focus)
+            } else if item.wrappedValue.isPlaceholder {
+                Section("Subtasks") { Text("Subtasks are available after this task syncs.") }
+            }
+
             if let rawInput = item.wrappedValue.rawInput, !rawInput.isEmpty {
                 Section("Captured As") {
                     Text(rawInput)
@@ -142,23 +158,28 @@ struct ItemEditorSheet: View {
 
             Section {
                 Button {
-                    let completed = !item.wrappedValue.isCompleted
-                    Haptics.tap()
-                    dismiss()
-                    Task { await store.setCompleted(completed, itemID: itemID) }
+                    save(togglingCompletion: true)
                 } label: {
                     Label(
                         item.wrappedValue.isCompleted ? "Mark as Not Done" : "Mark as Done",
                         systemImage: item.wrappedValue.isCompleted ? "arrow.uturn.backward.circle" : "checkmark.circle"
                     )
                 }
+                .disabled(item.wrappedValue.isPlaceholder || (isDirty && !canSave) || isWriting)
                 Button(role: .destructive) {
                     isConfirmingDelete = true
                 } label: {
                     Label("Delete Task", systemImage: "trash")
                 }
+                .disabled(isWriting)
             }
         }
+        .disabled(isSaving)
+        .task { await checklist?.load() }
+        .onChange(of: store.lastSyncAt) { _, _ in
+            Task { await checklist?.load() }
+        }
+        .refreshable { await checklist?.load() }
         .scrollDismissesKeyboard(.interactively)
         .confirmationDialog("Delete this task?", isPresented: $isConfirmingDelete, titleVisibility: .visible) {
             Button("Delete", role: .destructive) {
@@ -247,15 +268,24 @@ struct ItemEditorSheet: View {
         guard draft == nil, let item = store.state.item(id: itemID) else { return }
         original = item
         draft = item
+        if !item.isPlaceholder {
+            checklist = SubtaskChecklist(itemID: item.id, api: store.api)
+        }
     }
 
-    private func save() {
-        guard let original, var draft else { return }
+    private func save(togglingCompletion: Bool = false) {
+        guard !isWriting, let original, var draft else { return }
         draft.title = draft.title.trimmingCharacters(in: .whitespacesAndNewlines)
-        Haptics.success()
-        dismiss()
-        if let update = ItemUpdate(from: original, to: draft) {
-            Task { await store.updateItem(id: itemID, update) }
+        isSaving = true
+        Task {
+            defer { isSaving = false }
+            if let update = ItemUpdate(from: original, to: draft),
+               !(await store.updateItem(id: itemID, update)) { return }
+            Haptics.success()
+            dismiss()
+            if togglingCompletion {
+                await store.setCompleted(!draft.isCompleted, itemID: itemID)
+            }
         }
     }
 }

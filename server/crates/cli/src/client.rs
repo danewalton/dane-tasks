@@ -7,8 +7,9 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 
 use dane_tasks_shared::{
-    CaptureRequest, CaptureResponse, ErrorBody, ErrorCode, HealthResponse, Item, ItemId,
-    SearchItemsQuery, SearchItemsResponse, SnoozeRequest, StateResponse,
+    CaptureRequest, CaptureResponse, CreateSubtaskRequest, ErrorBody, ErrorCode, HealthResponse,
+    Item, ItemId, SearchItemsQuery, SearchItemsResponse, SnoozeRequest, StateResponse, Subtask,
+    SubtaskId, UpdateSubtaskRequest,
 };
 
 use crate::config::{Config, Token};
@@ -103,6 +104,56 @@ impl Client {
         self.send_authorized(Method::DELETE, &path, None::<&()>)
             .await
             .map(drop)
+    }
+
+    pub(crate) async fn subtasks(&self, item: &ItemId) -> Result<Vec<Subtask>, ClientError> {
+        self.call(
+            Method::GET,
+            format!("/api/items/{item}/subtasks"),
+            None::<&()>,
+        )
+        .await
+    }
+
+    pub(crate) async fn add_subtask(
+        &self,
+        item: &ItemId,
+        title: String,
+    ) -> Result<Subtask, ClientError> {
+        self.call(
+            Method::POST,
+            format!("/api/items/{item}/subtasks"),
+            Some(&CreateSubtaskRequest { title }),
+        )
+        .await
+    }
+
+    pub(crate) async fn update_subtask(
+        &self,
+        item: &ItemId,
+        id: &SubtaskId,
+        request: &UpdateSubtaskRequest,
+    ) -> Result<Subtask, ClientError> {
+        self.call(
+            Method::PATCH,
+            format!("/api/items/{item}/subtasks/{id}"),
+            Some(request),
+        )
+        .await
+    }
+
+    pub(crate) async fn delete_subtask(
+        &self,
+        item: &ItemId,
+        id: &SubtaskId,
+    ) -> Result<(), ClientError> {
+        self.send_authorized(
+            Method::DELETE,
+            &format!("/api/items/{item}/subtasks/{id}"),
+            None::<&()>,
+        )
+        .await
+        .map(drop)
     }
 
     async fn call<T: DeserializeOwned>(

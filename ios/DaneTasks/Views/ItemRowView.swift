@@ -241,7 +241,8 @@ struct ItemRowView: View {
     }
 
     private var hasChips: Bool {
-        item.isPlaceholder || item.dueAt != nil || item.remindAt != nil || priority != .none || chipList != nil
+        item.isPlaceholder || item.dueAt != nil || item.remindAt != nil || item.recurrence != nil
+            || priority != .none || chipList != nil
     }
 
     @ViewBuilder
@@ -269,6 +270,10 @@ struct ItemRowView: View {
             if let remindAt = item.remindAt, remindAt != item.dueAt {
                 MetaLabel(text: BadgeText.string(for: remindAt, now: now), systemImage: "bell.fill")
                     .accessibilityLabel("Reminder \(BadgeText.string(for: remindAt, now: now))")
+            }
+            if let recurrence = item.recurrence {
+                MetaLabel(text: recurrence.label, systemImage: "repeat")
+                    .accessibilityLabel("Repeats \(recurrence.rawValue)")
             }
             if priority != .none {
                 Text(priority.marker)

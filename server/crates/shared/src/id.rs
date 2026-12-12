@@ -50,3 +50,8 @@ id_type!(
     /// ID of a list folder. The server creates these as ULID strings.
     FolderId
 );
+
+id_type!(
+    /// ID of a subtask. The server creates these as ULID strings.
+    SubtaskId
+);

@@ -3,7 +3,7 @@ const http = require("node:http");
 
 const PORT = Number(process.env.PORT || 18092);
 const time = "2026-12-01T08:00:00Z";
-let state, patches, failNext, reads;
+let state, patches, failNext, reads, subtasks, nextSubtask;
 function reset() {
   state = {
     folders: [{ id: "home", name: "Home", sort_order: 1, created_at: time }],
@@ -34,6 +34,8 @@ function reset() {
   patches = [];
   failNext = false;
   reads = 0;
+  subtasks = new Map();
+  nextSubtask = 0;
 }
 
 // Richer data for visual review: colored lists, folders, sections, and due dates around now.
@@ -123,6 +125,27 @@ http.createServer(async (req, res) => {
   if (req.url === "/inspect") return reply(200, { ...state, patches, reads });
   if (req.headers.authorization !== "Bearer ios-drag-test") return reply(401, { error: { code: "unauthorized", message: "Test token required" } });
   if (req.method === "GET" && req.url.startsWith("/api/state")) { reads++; return reply(200, state); }
+  const checklist = req.url.match(/^\/api\/items\/([^/]+)\/subtasks(?:\/([^/]+))?$/);
+  if (checklist) {
+    const [, parent, id] = checklist;
+    const missing = { error: { code: "not_found", message: "Missing test row" } };
+    if (!state.items.some(item => item.id === parent)) return reply(404, missing);
+    if (!subtasks.has(parent)) subtasks.set(parent, []);
+    const rows = subtasks.get(parent);
+    if (!id && req.method === "GET") return reply(200, rows);
+    if (!id && req.method === "POST") {
+      const row = { id: `step-${++nextSubtask}`, title: body.title, completed: false };
+      rows.push(row);
+      return reply(201, row);
+    }
+    const index = rows.findIndex(row => row.id === id);
+    if (index < 0) return reply(404, missing);
+    if (req.method === "PATCH") return reply(200, Object.assign(rows[index], body));
+    if (req.method === "DELETE") {
+      rows.splice(index, 1);
+      return reply(204);
+    }
+  }
   const create = req.url.match(/^\/api\/(items|lists|folders|sections)$/);
   if (req.method === "POST" && create) {
     const defaults = {

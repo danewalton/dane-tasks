@@ -130,6 +130,18 @@ public struct TaskSection: Codable, Hashable, Identifiable, Sendable {
     }
 }
 
+public enum TaskRecurrence: String, CaseIterable, Codable, Hashable, Sendable {
+    case daily, weekdays, weekly, monthly
+
+    public var label: String { rawValue.capitalized }
+}
+
+public struct Subtask: Codable, Identifiable, Hashable, Sendable {
+    public let id: String
+    public var title: String
+    public var completed: Bool
+}
+
 public struct TaskItem: Codable, Hashable, Identifiable, Sendable {
     public var id: String
     public var listID: String
@@ -139,6 +151,7 @@ public struct TaskItem: Codable, Hashable, Identifiable, Sendable {
     public var rawInput: String?
     public var dueAt: Date?
     public var remindAt: Date?
+    public var recurrence: TaskRecurrence?
     /// 0 = none, 1 = low, 2 = medium, 3 = high.
     public var priority: Int
     public var sortOrder: Int
@@ -156,6 +169,7 @@ public struct TaskItem: Codable, Hashable, Identifiable, Sendable {
         rawInput: String? = nil,
         dueAt: Date? = nil,
         remindAt: Date? = nil,
+        recurrence: TaskRecurrence? = nil,
         priority: Int = 0,
         sortOrder: Int = 0,
         completedAt: Date? = nil,
@@ -171,6 +185,7 @@ public struct TaskItem: Codable, Hashable, Identifiable, Sendable {
         self.rawInput = rawInput
         self.dueAt = dueAt
         self.remindAt = remindAt
+        self.recurrence = recurrence
         self.priority = priority
         self.sortOrder = sortOrder
         self.completedAt = completedAt
@@ -180,7 +195,7 @@ public struct TaskItem: Codable, Hashable, Identifiable, Sendable {
     }
 
     enum CodingKeys: String, CodingKey {
-        case id, title, notes, priority
+        case id, title, notes, priority, recurrence
         case listID = "list_id"
         case sectionID = "section_id"
         case rawInput = "raw_input"
@@ -203,6 +218,7 @@ public struct TaskItem: Codable, Hashable, Identifiable, Sendable {
         rawInput = try c.decodeIfPresent(String.self, forKey: .rawInput)
         dueAt = try c.decodeIfPresent(Date.self, forKey: .dueAt)
         remindAt = try c.decodeIfPresent(Date.self, forKey: .remindAt)
+        recurrence = try c.decodeIfPresent(TaskRecurrence.self, forKey: .recurrence)
         priority = try c.decodeIfPresent(Int.self, forKey: .priority) ?? 0
         sortOrder = try c.decodeIfPresent(Int.self, forKey: .sortOrder) ?? 0
         completedAt = try c.decodeIfPresent(Date.self, forKey: .completedAt)
@@ -221,6 +237,7 @@ public struct TaskItem: Codable, Hashable, Identifiable, Sendable {
         try c.encode(rawInput, forKey: .rawInput)
         try c.encode(dueAt, forKey: .dueAt)
         try c.encode(remindAt, forKey: .remindAt)
+        try c.encode(recurrence, forKey: .recurrence)
         try c.encode(priority, forKey: .priority)
         try c.encode(sortOrder, forKey: .sortOrder)
         try c.encode(completedAt, forKey: .completedAt)

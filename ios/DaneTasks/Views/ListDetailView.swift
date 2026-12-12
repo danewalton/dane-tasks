@@ -97,7 +97,7 @@ struct ListContentView: View {
                 }
             }
         }
-        .composerBar(isPresented: isPresented($newItemTarget), destinationLabel: newItemDestination) { await addItem($0) }
+        .composerBar(isPresented: isPresented($newItemTarget), destinationLabel: newItemDestination, onSubmit: addItem)
         .alert("New Section", isPresented: $isAddingSection) {
             TextField("Name", text: $newSectionName)
             Button("Add") {
@@ -283,9 +283,9 @@ struct ListContentView: View {
         .accessibilityHint(isCollapsed(section.id) ? "Shows the items" : "Hides the items")
     }
 
-    private func addItem(_ title: String) async -> Bool {
+    private func addItem(_ title: String, recurrence: TaskRecurrence?) async -> Bool {
         let sectionID = newItemTarget?.sectionID
-        return await store.createItem(NewItem(listID: listID, sectionID: sectionID, title: title)) != nil
+        return await store.createItem(NewItem(listID: listID, sectionID: sectionID, title: title, recurrence: recurrence)) != nil
     }
 
     /// "List" or "List · Section", shown above the keyboard while adding.

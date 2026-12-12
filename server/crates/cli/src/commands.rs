@@ -85,6 +85,9 @@ async fn execute(command: Command, context: &Context, out: &mut impl Write) -> a
         Command::Ls { list } => show_list(context, &list.join(" "), out).await,
         Command::Done { id } => done(context, &id, out).await,
         Command::Snooze { id, duration } => snooze(context, &id, duration, out).await,
+        Command::Subtask { task, action } => {
+            crate::subtasks::run(&context.client, &task, action, out).await
+        }
         Command::Init => bail!("`rem init` cannot run here"),
     }
 }
@@ -233,6 +236,7 @@ mod tests {
     use tempfile::TempDir;
     use tokio::net::TcpListener;
 
+    use dane_tasks_api::capture::{BoxFuture, CaptureParser, ParseError, ParseInput, ParsedItem};
     use dane_tasks_api::{AppState, db, router};
     use dane_tasks_shared::{
         CaptureRequest, CaptureResponse, CreateItemRequest, CreateListRequest,
@@ -277,8 +281,24 @@ mod tests {
         _dir: TempDir,
     }
 
+    #[derive(Debug)]
+    struct TimedOutParser;
+
+    impl CaptureParser for TimedOutParser {
+        fn parse<'a>(
+            &'a self,
+            _: &'a ParseInput,
+        ) -> BoxFuture<'a, Result<Vec<ParsedItem>, ParseError>> {
+            Box::pin(async { Err(ParseError::Timeout) })
+        }
+    }
+
     impl TestServer {
         async fn start() -> Self {
+            Self::with_real_capture(false).await
+        }
+
+        async fn with_real_capture(real: bool) -> Self {
             let dir = tempfile::tempdir().expect("create temporary directory");
             let database_url = format!(
                 "sqlite://{}?mode=rwc",
@@ -296,17 +316,22 @@ mod tests {
             })
             .expect("valid server settings");
             let pool = db::connect(&database_url).await.expect("open database");
-            let api = router(AppState::new(pool, config));
+            let api =
+                router(AppState::new(pool, config).with_capture_parser(Arc::new(TimedOutParser)));
 
             let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind a port");
             let remote = Remote {
                 url: format!("http://{}", listener.local_addr().expect("bound address")),
                 http: reqwest::Client::new(),
             };
-            let app = axum::Router::new()
-                .route("/api/capture", post(fake_capture))
-                .fallback_service(api)
-                .with_state(Arc::new(remote.clone()));
+            let app = if real {
+                api
+            } else {
+                axum::Router::new()
+                    .route("/api/capture", post(fake_capture))
+                    .fallback_service(api)
+                    .with_state(Arc::new(remote.clone()))
+            };
             tokio::spawn(async move { axum::serve(listener, app).await });
 
             Self { remote, _dir: dir }
@@ -374,6 +399,7 @@ mod tests {
                 title: title.to_owned(),
                 notes: None,
                 due_at: due_at.map(|due_at| due_at.parse().expect("valid timestamp")),
+                recurrence: None,
                 remind_at: None,
                 priority: None,
             };
@@ -424,6 +450,108 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn subtask_commands_edit_the_shared_checklist() {
+        use crate::cli::Cli;
+        use clap::Parser as _;
+
+        let server = TestServer::start().await;
+        let dir = tempfile::tempdir().expect("create temporary directory");
+        let context = server.context(&dir);
+        let inbox = server.remote.state().await.lists.remove(0);
+        let task = server
+            .remote
+            .create_item(&inbox, None, "Camping", None)
+            .await;
+        let parent = short(&task);
+        let command = |args: &[&str]| {
+            Cli::try_parse_from(
+                ["rem", "subtask", parent.as_str()]
+                    .into_iter()
+                    .chain(args.iter().copied()),
+            )
+            .expect("valid checklist command")
+            .command
+            .expect("parsed subcommand")
+        };
+        assert_eq!(run_ok(&context, command(&[])).await, "No subtasks.\n");
+        run_ok(&context, command(&["add", "Pack", "tent"])).await;
+        let children = context
+            .client
+            .subtasks(&task.id)
+            .await
+            .expect("read server checklist");
+        assert_eq!(children.len(), 1);
+        let id = ShortId::new(children[0].id.as_str()).to_string();
+        let external: dane_tasks_shared::Subtask = server
+            .remote
+            .post(
+                &format!("/api/items/{}/subtasks", task.id),
+                &serde_json::json!({"title":"Buy snacks"}),
+            )
+            .await;
+        let listing = run_ok(&context, command(&["list"])).await;
+        assert_eq!(
+            listing,
+            format!(
+                "[ ] {id}  Pack tent\n[ ] {}  Buy snacks\n",
+                ShortId::new(external.id.as_str())
+            )
+        );
+        assert_eq!(
+            run_ok(&context, command(&["check", &id])).await,
+            format!("[x] {id}  Pack tent\n")
+        );
+        assert_eq!(
+            run_ok(&context, command(&["rename", &id, "Dry", "tent"])).await,
+            format!("[x] {id}  Dry tent\n")
+        );
+        assert_eq!(
+            run_ok(&context, command(&["uncheck", &id])).await,
+            format!("[ ] {id}  Dry tent\n")
+        );
+        run_ok(&context, command(&["delete", &id])).await;
+        assert_eq!(
+            context
+                .client
+                .subtasks(&task.id)
+                .await
+                .expect("read remaining children"),
+            [external]
+        );
+        assert!(run(&context, command(&["check", &id])).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn repeating_capture_and_done_work_without_a_model() {
+        let server = TestServer::with_real_capture(true).await;
+        let dir = tempfile::tempdir().expect("directory");
+        let context = server.context(&dir);
+        let output = run_ok(
+            &context,
+            Command::Add {
+                text: vec!["Water plants every Monday".to_owned()],
+            },
+        )
+        .await;
+        assert!(output.contains("repeats weekly"), "{output}");
+        assert!(
+            output.contains("Warning: LLM request timed out"),
+            "{output}"
+        );
+        let saved = server.remote.state().await.items.remove(0);
+        run_ok(&context, Command::Done { id: short(&saved) }).await;
+        let rows = server.remote.state().await.items;
+        assert_eq!(rows.len(), 2);
+        let open = rows
+            .iter()
+            .find(|row| row.completed_at.is_none())
+            .expect("open successor");
+        assert_ne!(saved.id, open.id);
+        assert_eq!(open.title, "Water plants");
+        assert!(open.due_at > saved.due_at);
+    }
+
+    #[tokio::test]
     async fn find_searches_literal_text_across_lists_and_preserves_completed_results() {
         let server = TestServer::start().await;
         let dir = tempfile::tempdir().expect("create temporary directory");
@@ -456,6 +584,7 @@ mod tests {
                     section_id: None,
                     title: "Notes match".to_owned(),
                     notes: Some(format!("before {literal} after")),
+                    recurrence: None,
                     due_at: None,
                     remind_at: None,
                     priority: None,

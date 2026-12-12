@@ -29,6 +29,9 @@ use crate::error::ErrorChain;
 use crate::store;
 use crate::store::reminders;
 
+pub(crate) mod digest;
+pub use digest::spawn as spawn_digest;
+
 const PERIOD: Duration = Duration::from_secs(30);
 
 /// The most reminders sent in one tick. After a long outage the backlog is sent a batch per
@@ -239,6 +242,7 @@ mod tests {
                     notes: String::new(),
                     raw_input: None,
                     due_at: None,
+                    recurrence: None,
                     remind_at: Some(self.at(minutes)),
                     priority: Priority::NONE,
                 },

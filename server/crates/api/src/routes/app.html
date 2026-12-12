@@ -111,6 +111,15 @@ dialog label { display: grid; gap: 4px; font-size: 13px; color: var(--muted); }
 dialog .row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 dialog .when { display: flex; gap: 4px; min-width: 0; }
 dialog .buttons { display: flex; justify-content: flex-end; gap: 8px; }
+#subtask-fields { padding: 0; border: 0; min-width: 0; margin: 0; }
+#subtask-list { padding: 0; margin: 14px 0; list-style: none; }
+#subtask-list li, #subtask-form { display: flex; align-items: center; gap: 6px; }
+#subtask-list li { padding: 6px 0; border-bottom: 1px solid var(--line); }
+#subtask-list label { flex: 1; display: flex; align-items: center; min-height: 44px; color: var(--text); overflow-wrap: anywhere; min-width: 0; cursor: pointer; }
+#subtask-list input { accent-color: var(--accent); margin: 8px; }
+#subtask-list input:checked + span { text-decoration: line-through; color: var(--muted); }
+#subtask-form input { flex: 1; }
+#subtask-status.error { color: var(--danger); }
 @media (max-width: 760px) {
   #layout { flex-direction: column; }
   nav { width: auto; padding: 16px; border-right: none; border-bottom: 1px solid var(--line); }
@@ -208,20 +217,43 @@ dialog .buttons { display: flex; justify-content: flex-end; gap: 8px; }
       <label>List <select id="edit-list"></select></label>
       <label id="edit-section-field">Section <select id="edit-section"></select></label>
     </div>
-    <label>Priority
+    <div class="row"><label>Repeat
+      <select id="edit-repeat">
+        <option value="">Never</option><option value="daily">Daily</option>
+        <option value="weekdays">Weekdays</option><option value="weekly">Weekly</option>
+        <option value="monthly">Monthly</option>
+      </select>
+    </label><label>Priority
       <select id="edit-priority">
         <option value="0">None</option>
         <option value="1">Low</option>
         <option value="2">Medium</option>
         <option value="3">High</option>
       </select>
-    </label>
+    </label></div>
     <p id="edit-status" role="status" aria-live="polite"></p>
     <div class="buttons">
       <button id="edit-cancel" type="button">Cancel</button>
       <button class="primary" type="submit">Save</button>
     </div>
   </form>
+</dialog>
+<dialog id="subtask-dialog" aria-labelledby="subtask-heading" aria-describedby="subtask-parent">
+  <h2 id="subtask-heading">Subtasks</h2>
+  <p id="subtask-parent"></p>
+  <fieldset id="subtask-fields" aria-label="Manage subtasks">
+    <ul id="subtask-list"></ul>
+    <form id="subtask-form" autocomplete="off">
+      <input id="subtask-title" type="text" aria-label="Subtask title" placeholder="Add a subtask" required>
+      <button class="primary" id="subtask-submit" type="submit">Add</button>
+      <button id="subtask-cancel-rename" type="button" hidden>Cancel rename</button>
+    </form>
+  </fieldset>
+  <p id="subtask-status" class="hint" role="status" aria-live="polite"></p>
+  <div class="buttons">
+    <button id="subtask-retry" type="button" hidden>Reload subtasks</button>
+    <button id="subtask-close" type="button">Done</button>
+  </div>
 </dialog>
 <dialog id="list-mover" aria-labelledby="list-mover-title">
   <form id="list-mover-form" method="dialog" autocomplete="off">
@@ -1206,6 +1238,7 @@ function itemRow(item, showPlace) {
     meta.append(el("span", { className: late ? "late" : "", textContent: "Due " + friendly(item.due_at) }));
   }
   if (item.remind_at) meta.append(el("span", { textContent: "Reminder " + friendly(item.remind_at) }));
+  if (item.recurrence) meta.append(el("span", { textContent: "Repeats " + item.recurrence }));
   if (showPlace) {
     const list = listById(item.list_id);
     const section = item.section_id && sectionById(item.section_id);
@@ -1236,6 +1269,7 @@ function itemRow(item, showPlace) {
     });
   }
   button("Edit", () => openEditor(item));
+  button("Subtasks", () => openSubtasks(item));
   button("Delete", () => {
     if (confirm("Delete \"" + item.title + "\"?")) {
       act(() => api("DELETE", "/api/items/" + item.id), "Deleted: " + item.title);
@@ -1282,6 +1316,7 @@ function openEditor(item) {
   $("edit-notes").value = item.notes;
   $("edit-due").value = toLocalInput(item.due_at);
   $("edit-remind").value = toLocalInput(item.remind_at);
+  $("edit-repeat").value = item.recurrence || "";
   $("edit-priority").value = String(item.priority);
   const lists = $("edit-list");
   lists.replaceChildren(...listChoices());
@@ -1317,6 +1352,13 @@ $("edit-form").addEventListener("submit", async (event) => {
   // does not move a reminder by a few seconds and make it fire again.
   if ($("edit-due").value !== toLocalInput(item.due_at)) patch.due_at = fromLocalInput($("edit-due").value);
   if ($("edit-remind").value !== toLocalInput(item.remind_at)) patch.remind_at = fromLocalInput($("edit-remind").value);
+  const recurrence = $("edit-repeat").value || null;
+  if (recurrence && !$("edit-due").value) {
+    show("Choose a due date for the first occurrence.", true);
+    $("edit-due").focus();
+    return;
+  }
+  if (recurrence !== (item.recurrence || null)) patch.recurrence = recurrence;
   if (await act(async () => {
     await api("PATCH", "/api/items/" + item.id, patch);
     if (arrange && (patch.list_id !== item.list_id || patch.section_id !== item.section_id)) {
@@ -1327,6 +1369,118 @@ $("edit-form").addEventListener("submit", async (event) => {
   }, "Saved: " + title)) {
     $("editor").close();
   }
+});
+
+// ---- Subtasks save independently of the task editor. ----
+
+let checklist = null;
+
+function subtaskStatus(message, failed = false) {
+  $("subtask-status").textContent = message;
+  $("subtask-status").className = failed ? "error" : "hint";
+}
+
+function editSubtask(child) {
+  checklist.renaming = child;
+  $("subtask-title").value = child ? child.title : "";
+  $("subtask-submit").textContent = child ? "Save" : "Add";
+  $("subtask-cancel-rename").hidden = !child;
+  $("subtask-title").focus();
+}
+
+function drawSubtasks(state, focusId) {
+  const rows = state.children.map(child => {
+    const check = el("input", { type: "checkbox", checked: child.completed, id: "subcheck-" + child.id });
+    check.addEventListener("change", () => saveSubtask("PATCH", child.id, { completed: check.checked }, check.id));
+    const label = el("label", {}, [check, el("span", { textContent: child.title })]);
+    const rename = el("button", { type: "button", className: "link", textContent: "Rename" });
+    rename.setAttribute("aria-label", "Rename " + child.title);
+    rename.addEventListener("click", () => editSubtask(child));
+    const remove = el("button", { type: "button", className: "link danger", textContent: "Delete" });
+    remove.setAttribute("aria-label", "Delete " + child.title);
+    remove.addEventListener("click", () => {
+      if (confirm("Delete subtask \"" + child.title + "\"?")) saveSubtask("DELETE", child.id);
+    });
+    return el("li", {}, [label, rename, remove]);
+  });
+  $("subtask-list").replaceChildren(...rows);
+  subtaskStatus(rows.length ? state.children.filter(child => child.completed).length + " of " + rows.length + " complete." :
+    "No subtasks yet. Add the first step above.");
+  if (focusId) ($(focusId) || $("subtask-title")).focus();
+}
+
+async function loadSubtasks(state) {
+  $("subtask-fields").disabled = true;
+  $("subtask-retry").hidden = true;
+  subtaskStatus("Loading subtasks...");
+  try {
+    const children = await api("GET", state.path);
+    if (checklist !== state) return;
+    state.children = children;
+    $("subtask-fields").disabled = false;
+    if (state.renaming && !children.some(c => c.id === state.renaming.id)) editSubtask(null);
+    drawSubtasks(state);
+  } catch (error) {
+    if (checklist !== state) return;
+    subtaskStatus("Could not load subtasks: " + error.message, true);
+    $("subtask-retry").hidden = false;
+  }
+}
+
+function openSubtasks(item) {
+  checklist = { item, path: "/api/items/" + item.id + "/subtasks", children: [], saving: false, renaming: null };
+  $("subtask-parent").textContent = item.title;
+  $("subtask-list").replaceChildren();
+  $("subtask-close").disabled = false;
+  $("subtask-dialog").showModal();
+  editSubtask(null);
+  return loadSubtasks(checklist);
+}
+
+async function saveSubtask(method, id, body, focusId = "subtask-title") {
+  const state = checklist;
+  if (!state || state.saving || $("subtask-fields").disabled) return;
+  state.saving = true;
+  $("subtask-fields").disabled = $("subtask-close").disabled = true;
+  subtaskStatus("Saving...");
+  try {
+    const saved = await api(method, state.path + (id ? "/" + id : ""), body);
+    if (method === "POST") state.children.push(saved);
+    else if (method === "DELETE") state.children = state.children.filter(c => c.id !== id);
+    else state.children = state.children.map(c => c.id === id ? saved : c);
+    $("subtask-fields").disabled = false;
+    if (method === "POST" || (state.renaming?.id === id && (body?.title || method === "DELETE"))) editSubtask(null);
+    drawSubtasks(state, focusId);
+  } catch (error) {
+    // A lost response doesn't prove the server rolled back. Reload before allowing a retry.
+    drawSubtasks(state);
+    subtaskStatus("Could not confirm the change: " + error.message + ". Reload to see what was saved.", true);
+    $("subtask-retry").hidden = false;
+    $("subtask-retry").focus();
+  } finally {
+    state.saving = false;
+    $("subtask-close").disabled = false;
+  }
+}
+
+$("subtask-form").addEventListener("submit", event => {
+  event.preventDefault();
+  const title = $("subtask-title").value.trim();
+  if (!title) {
+    subtaskStatus("Enter a subtask title.", true);
+    $("subtask-title").focus();
+    return;
+  }
+  return checklist.renaming ? saveSubtask("PATCH", checklist.renaming.id, { title }) : saveSubtask("POST", null, { title });
+});
+$("subtask-retry").addEventListener("click", () => loadSubtasks(checklist));
+$("subtask-cancel-rename").addEventListener("click", () => editSubtask(null));
+$("subtask-close").addEventListener("click", () => $("subtask-dialog").close());
+$("subtask-dialog").addEventListener("cancel", event => { if (checklist?.saving) event.preventDefault(); });
+$("subtask-dialog").addEventListener("close", () => {
+  const target = checklist && $("task-options-" + checklist.item.id);
+  checklist = null;
+  target?.focus();
 });
 
 // ---- Lists and sections ----

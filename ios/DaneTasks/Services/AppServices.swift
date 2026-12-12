@@ -25,6 +25,12 @@ final class AppRouter {
     var isCapturing = false
     /// True while a screen shows its add-task bar, which replaces the "+" button.
     var isComposing = false
+
+    func showToday(isConfigured: Bool) {
+        isCapturing = false
+        editingItem = nil
+        selectedTab = isConfigured ? .today : .settings
+    }
 }
 
 /// Everything the app shares between screens and the notification handler.
@@ -78,7 +84,8 @@ final class AppServices {
             catch { store?.alertMessage = "Could not clear widgets: \(error.localizedDescription)" }
             WidgetCenter.shared.reloadAllTimelines()
         }
-        if !settings.isConfigured { settings.onConnectionChange?() }
+        if !settings.isConfigured && settings.credentialError == nil { settings.onConnectionChange?() }
+        if let credentialError = settings.credentialError { store.alertMessage = credentialError }
         badgeUpdater.onError = { [weak store] error in
             store?.alertMessage = "Could not update the app badge: \(error.localizedDescription)"
         }
@@ -98,7 +105,7 @@ final class AppServices {
     static func preview() -> AppServices {
         let api = APIClient(configuration: { nil })
         return AppServices(
-            settings: AppSettings(defaults: UserDefaults(suiteName: "DaneTasksPreview") ?? .standard),
+            settings: AppSettings(defaults: UserDefaults(suiteName: "DaneTasksPreview") ?? .standard, loadCredentials: false),
             store: TaskStore(api: api, cache: nil, initialState: .sample()),
             push: PushRegistrar(api: api),
             connectivity: nil

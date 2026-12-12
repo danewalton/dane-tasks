@@ -1,0 +1,37 @@
+name: Test iOS app and extensions
+
+on:
+  pull_request:
+    paths:
+      - 'ios/**'
+      - '.github/workflows/test-ios.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: test-ios-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  simulator:
+    runs-on: macos-15
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: ios
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Generate the Xcode project
+        run: |
+          command -v xcodegen || brew install xcodegen
+          xcodegen generate
+      - name: Build the app, share extension and widgets, and run tests
+        run: |
+          simulator=$(xcrun simctl list devices available --json |
+            jq -er '[.devices[][] | select(.isAvailable and (.name | startswith("iPhone")))] | first.udid')
+          xcodebuild test -project DaneTasks.xcodeproj -scheme DaneTasks \
+            -destination "id=$simulator" CODE_SIGNING_ALLOWED=NO

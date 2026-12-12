@@ -60,10 +60,25 @@ pub(crate) fn find<'a>(
     items: impl IntoIterator<Item = &'a Item>,
     input: &str,
 ) -> Result<&'a Item, MatchError> {
+    find_by(
+        items,
+        input,
+        "run `rem today` or `rem ls <list>` to see IDs",
+        |item| (item.id.as_str(), item.title.as_str()),
+    )
+}
+
+pub(crate) fn find_by<'a, T: 'a>(
+    items: impl IntoIterator<Item = &'a T>,
+    input: &str,
+    hint: &'static str,
+    fields: impl Fn(&'a T) -> (&'a str, &'a str),
+) -> Result<&'a T, MatchError> {
     let input = input.trim();
     if input.is_empty() {
         return Err(MatchError::NotFound {
             input: input.to_owned(),
+            hint,
         });
     }
 
@@ -75,7 +90,7 @@ pub(crate) fn find<'a>(
 
     let mut matches = Vec::new();
     for item in items {
-        let id = item.id.as_str();
+        let (id, _) = fields(item);
         if id.eq_ignore_ascii_case(input) {
             return Ok(item);
         }
@@ -87,6 +102,7 @@ pub(crate) fn find<'a>(
     match matches.as_slice() {
         [] => Err(MatchError::NotFound {
             input: input.to_owned(),
+            hint,
         }),
         [item] => Ok(item),
         many => Err(MatchError::Ambiguous {
@@ -94,11 +110,8 @@ pub(crate) fn find<'a>(
             candidates: many
                 .iter()
                 .map(|item| {
-                    format!(
-                        "{} {}",
-                        random_part(item.id.as_str()).to_ascii_lowercase(),
-                        item.title
-                    )
+                    let (id, title) = fields(item);
+                    format!("{} {title}", random_part(id).to_ascii_lowercase())
                 })
                 .collect(),
         }),
@@ -107,8 +120,8 @@ pub(crate) fn find<'a>(
 
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum MatchError {
-    #[error("no open item has ID {input:?}; run `rem today` or `rem ls <list>` to see IDs")]
-    NotFound { input: String },
+    #[error("no matching ID {input:?}; {hint}")]
+    NotFound { input: String, hint: &'static str },
 
     #[error(
         "ID {input:?} matches {} items; type more characters:\n  {}",
@@ -137,6 +150,7 @@ pub(crate) mod tests {
             title: title.to_owned(),
             notes: String::new(),
             raw_input: None,
+            recurrence: None,
             due_at: None,
             remind_at: None,
             priority: Priority::NONE,

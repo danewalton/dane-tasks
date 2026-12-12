@@ -1,5 +1,24 @@
 import Foundation
 
+/// A digest is one notification. Its numbered buttons address the IDs that were actually
+/// displayed, not the current order of the Today screen.
+public enum DigestNotification {
+    public static let actionLimit = 4
+    public static func category(count: Int) -> String { "DAILY_DIGEST_\(count)" }
+    public static func doneIdentifier(number: Int) -> String { "DIGEST_DONE_\(number)" }
+
+    public static func itemIDs(category: String, userInfo: [AnyHashable: Any]) -> [String]? {
+        guard let ids = userInfo["digest_item_ids"] as? [String],
+              ids.count <= actionLimit, ids.allSatisfy({ !$0.isEmpty }),
+              category == self.category(count: ids.count) else { return nil }
+        return ids
+    }
+
+    public static func itemID(for action: String, in ids: [String]) -> String? {
+        ids.indices.first { doneIdentifier(number: $0 + 1) == action }.map { ids[$0] }
+    }
+}
+
 /// Values shared between the server's APNs payload and the app's notification handling.
 public enum ReminderNotification {
     public static let categoryIdentifier = "REMINDER_ACTIONS"

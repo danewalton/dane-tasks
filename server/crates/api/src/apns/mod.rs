@@ -58,9 +58,11 @@ pub enum Delivery {
     /// deleted. The token should be removed.
     Stale { reason: String },
 
-    /// A network error, rate limit (`429`), or Apple server error (`5xx`). Trying again later
-    /// may work.
+    /// Connection failed, Apple rate limited the request (`429`), or returned `5xx`.
     Transient { reason: String },
+
+    /// No response after a request may have been sent. Apple might already have accepted it.
+    Unknown { reason: String },
 
     /// Any other rejection, such as a bad key or bundle id. Trying again will not help until
     /// the settings are fixed.
@@ -99,6 +101,8 @@ pub async fn sender_from_config(
 pub(crate) struct Summary {
     pub(crate) sent: u32,
     pub(crate) failed: u32,
+    /// Subset of failures that might nevertheless have delivered an alert.
+    pub(crate) unknown: u32,
 
     /// Stale tokens that were deleted.
     pub(crate) removed: u32,
@@ -148,6 +152,12 @@ pub(crate) async fn send_to_devices(
             Delivery::Transient { reason } => {
                 tracing::warn!(%reason, environment = ?device.environment, "push failed; it will be retried");
                 summary.failed += 1;
+            }
+
+            Delivery::Unknown { reason } => {
+                tracing::warn!(%reason, environment = ?device.environment, "push delivery outcome unknown");
+                summary.failed += 1;
+                summary.unknown += 1;
             }
 
             Delivery::Rejected { status, reason } => {

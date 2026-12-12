@@ -36,14 +36,19 @@ struct RootTabView: View {
         .onOpenURL { url in
             guard url.scheme == "danetasks", let host = url.host,
                   WidgetList(rawValue: host) != nil || host == "capture" else { return }
+            if host == "today" {
+                router.showToday(isConfigured: settings.isConfigured)
+                return
+            }
             router.editingItem = nil
             router.isCapturing = settings.isConfigured && host == "capture"
-            router.selectedTab = settings.isConfigured ? (host == "today" ? .today : .inbox) : .settings
+            router.selectedTab = settings.isConfigured ? .inbox : .settings
         }
         .onChange(of: scenePhase, initial: true) { _, phase in
             // Launch shows the cached state at once; this fetches fresh state
             // and sends anything waiting in the outbox.
             guard phase == .active else { return }
+            settings.retryCredentialAccessIfNeeded()
             Task { await store.refresh() }
         }
         .task {

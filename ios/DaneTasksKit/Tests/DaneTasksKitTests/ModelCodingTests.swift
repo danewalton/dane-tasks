@@ -53,6 +53,7 @@ final class ModelCodingTests: XCTestCase {
         XCTAssertEqual(item.priority, 0)
         XCTAssertEqual(item.sortOrder, 0)
         XCTAssertNil(item.sectionID)
+        XCTAssertNil(item.recurrence)
     }
 
     func testCaptureResponseWithoutWarning() throws {
@@ -121,6 +122,21 @@ final class ModelCodingTests: XCTestCase {
             $0.dueAt = nil
         }
         XCTAssertEqual(ItemUpdate(from: original, to: changed), ItemUpdate(title: "Call the dentist", dueAt: .clear))
+    }
+
+    func testRecurrenceCreationAndEditingKeepOmittedAndClearedDistinct() throws {
+        let original = try XCTUnwrap(Fixture.state().item(id: Fixture.milkID))
+        let recurring = edited(original) { $0.recurrence = .weekdays }
+        let create = NewItem(listID: original.listID, title: original.title, recurrence: .weekdays)
+        XCTAssertEqual(try jsonObject(APIJSON.makeEncoder().encode(create))["recurrence"] as? String, "weekdays")
+        let set = try XCTUnwrap(ItemUpdate(from: original, to: recurring))
+        XCTAssertEqual(try jsonObject(APIJSON.makeEncoder().encode(set)), ["recurrence": "weekdays"])
+        XCTAssertEqual(set.applied(to: original, now: original.updatedAt), recurring)
+        let clear = try XCTUnwrap(ItemUpdate(from: recurring, to: original))
+        XCTAssertEqual(try jsonObject(APIJSON.makeEncoder().encode(clear)), ["recurrence": NSNull()])
+        XCTAssertEqual(clear.applied(to: recurring, now: original.updatedAt), original)
+        let titleOnly = try XCTUnwrap(ItemUpdate(from: recurring, to: edited(recurring) { $0.title = "Renamed" }))
+        XCTAssertEqual(try jsonObject(APIJSON.makeEncoder().encode(titleOnly)), ["title": "Renamed"])
     }
 
     func testItemUpdateAppliedClearsNotifiedAtForNewReminder() throws {

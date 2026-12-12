@@ -33,7 +33,8 @@ async fn create(
     State(state): State<AppState>,
     Json(request): Json<CreateItemRequest>,
 ) -> Result<(StatusCode, Json<Item>), ApiError> {
-    let item = store::items::create(&state.db, request.into()).await?;
+    let new = store::items::NewItem::from_request(request, state.config.default_timezone);
+    let item = store::items::create(&state.db, new).await?;
     Ok((StatusCode::CREATED, Json(item)))
 }
 
@@ -42,7 +43,9 @@ async fn update(
     Path(id): Path<ItemId>,
     Json(request): Json<UpdateItemRequest>,
 ) -> Result<Json<Item>, ApiError> {
-    Ok(Json(store::items::update(&state.db, &id, request).await?))
+    Ok(Json(
+        store::items::update(&state.db, &id, request, state.config.default_timezone).await?,
+    ))
 }
 
 async fn complete(

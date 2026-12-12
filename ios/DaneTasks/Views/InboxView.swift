@@ -82,7 +82,7 @@ struct InboxContentView: View {
                 }
             }
         }
-        .composerBar(isPresented: $isAddingItem, destinationLabel: "Inbox") { await addItem($0) }
+        .composerBar(isPresented: $isAddingItem, destinationLabel: "Inbox", onSubmit: addItem)
         .sheet(item: $editingTitle) { item in
             TitleEditSheet(item: item)
         }
@@ -101,9 +101,9 @@ struct InboxContentView: View {
         return store.beginMove(itemID: payload.id, toList: inboxID, section: nil, before: before)
     }
 
-    private func addItem(_ title: String) async -> Bool {
+    private func addItem(_ title: String, recurrence: TaskRecurrence?) async -> Bool {
         guard let inboxID = store.state.inbox?.id else { return false }
-        return await store.createItem(NewItem(listID: inboxID, sectionID: nil, title: title)) != nil
+        return await store.createItem(NewItem(listID: inboxID, title: title, recurrence: recurrence)) != nil
     }
 }
 

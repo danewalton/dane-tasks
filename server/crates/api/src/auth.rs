@@ -1,14 +1,14 @@
 //! Bearer token check for the protected `/api/*` routes.
 
 use axum::extract::{Request, State};
-use axum::http::header;
+use axum::http::{Method, header};
 use axum::middleware::Next;
 use axum::response::Response;
 
 use crate::AppState;
 use crate::error::ApiError;
 
-/// Lets the request through only if it carries `Authorization: Bearer <API_TOKEN>`.
+/// The main token can access any protected route; the capture token can only add tasks.
 ///
 /// The header is never logged.
 pub(crate) async fn require_bearer(
@@ -21,7 +21,16 @@ pub(crate) async fn require_bearer(
         .get(header::AUTHORIZATION)
         .and_then(|value| value.to_str().ok())
         .and_then(bearer_token)
-        .is_some_and(|token| state.config.api_token.matches(token));
+        .is_some_and(|token| {
+            state.config.api_token.matches(token)
+                || (request.method() == Method::POST
+                    && request.uri().path() == "/api/capture"
+                    && state
+                        .config
+                        .capture_token
+                        .as_ref()
+                        .is_some_and(|s| s.matches(token)))
+        });
 
     if !authorized {
         return Err(ApiError::unauthorized());

@@ -1,14 +1,18 @@
-use chrono::TimeDelta;
+use chrono::{DateTime, TimeDelta, Utc};
+use chrono_tz::Tz;
 use sqlx::{SqliteConnection, SqlitePool};
 
 use dane_tasks_shared::{
-    CreateItemRequest, Item, ItemId, ListId, Patch, Priority, SectionId, SnoozeRequest, Timestamp,
-    UpdateItemRequest,
+    CreateItemRequest, Item, ItemId, ListId, Patch, Priority, Recurrence, SectionId, SnoozeRequest,
+    Timestamp, UpdateItemRequest,
 };
 
 use super::{Entity, StoreError, begin_write, new_id, required_text};
+use crate::recurrence::{MORNING, first_due, next_due};
 
 const EMPTY_TITLE: &str = "title must not be empty";
+const OUT_OF_RANGE: StoreError =
+    StoreError::Invalid("recurrence is outside the supported date range");
 
 /// Literal substring search, with the same completed window for every client.
 pub(crate) async fn search(
@@ -53,12 +57,13 @@ pub(crate) struct NewItem {
     pub(crate) notes: String,
     pub(crate) raw_input: Option<String>,
     pub(crate) due_at: Option<Timestamp>,
+    pub(crate) recurrence: Option<(Recurrence, Tz)>,
     pub(crate) remind_at: Option<Timestamp>,
     pub(crate) priority: Priority,
 }
 
-impl From<CreateItemRequest> for NewItem {
-    fn from(request: CreateItemRequest) -> Self {
+impl NewItem {
+    pub(crate) fn from_request(request: CreateItemRequest, timezone: Tz) -> Self {
         Self {
             list_id: request.list_id,
             section_id: request.section_id,
@@ -66,6 +71,7 @@ impl From<CreateItemRequest> for NewItem {
             notes: request.notes.unwrap_or_default(),
             raw_input: None,
             due_at: request.due_at,
+            recurrence: request.recurrence.map(|rule| (rule, timezone)),
             remind_at: request.remind_at,
             priority: request.priority.unwrap_or_default(),
         }
@@ -129,13 +135,15 @@ pub(crate) async fn insert(conn: &mut SqliteConnection, item: NewItem) -> Result
     let title = required_text(&item.title, EMPTY_TITLE)?;
     check_placement(conn, &item.list_id, item.section_id.as_ref()).await?;
     let now = Timestamp::now();
+    let schedule = Schedule::new(item.recurrence, item.due_at, item.remind_at, now)?;
+    let due_at = item.due_at.or(schedule.anchor);
 
     let item = sqlx::query_as(
         "INSERT INTO items (
              id, list_id, section_id, title, notes, raw_input, due_at, remind_at, priority,
-             created_at, updated_at
+             created_at, updated_at, recurrence, recurrence_timezone, recurrence_anchor, recurrence_reminder_offset
          )
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          RETURNING *",
     )
     .bind(new_id::<ItemId>())
@@ -144,11 +152,15 @@ pub(crate) async fn insert(conn: &mut SqliteConnection, item: NewItem) -> Result
     .bind(title)
     .bind(item.notes)
     .bind(item.raw_input)
-    .bind(item.due_at)
+    .bind(due_at)
     .bind(item.remind_at)
     .bind(item.priority)
     .bind(now)
     .bind(now)
+    .bind(item.recurrence.map(|(rule, _)| rule))
+    .bind(schedule.timezone)
+    .bind(schedule.anchor)
+    .bind(schedule.reminder_offset)
     .fetch_one(conn)
     .await?;
 
@@ -164,6 +176,7 @@ pub(crate) async fn update(
     pool: &SqlitePool,
     id: &ItemId,
     request: UpdateItemRequest,
+    default_timezone: Tz,
 ) -> Result<Item, StoreError> {
     let title = request
         .title
@@ -171,7 +184,11 @@ pub(crate) async fn update(
         .transpose()?;
 
     let mut tx = begin_write(pool).await?;
-    let current = find(&mut tx, id).await?;
+    let StoredItem {
+        item: current,
+        mut schedule,
+    } = find(&mut tx, id).await?;
+    let now = Timestamp::now();
 
     let placement_changed = request.list_id.is_some() || !request.section_id.is_unchanged();
     let list_changed = request
@@ -187,7 +204,23 @@ pub(crate) async fn update(
         check_placement(&mut tx, &list_id, section_id.as_ref()).await?;
     }
 
+    let reminder_edited = !request.remind_at.is_unchanged();
     let remind_at = request.remind_at.apply(current.remind_at);
+    let rule = request.recurrence.apply(current.recurrence);
+    let mut due_at = request.due_at.apply(current.due_at);
+    if rule != current.recurrence || due_at != current.due_at {
+        let timezone = schedule.zone()?.unwrap_or(default_timezone);
+        let new_schedule =
+            Schedule::new(rule.map(|rule| (rule, timezone)), due_at, remind_at, now)?;
+        schedule.timezone = new_schedule.timezone;
+        schedule.anchor = new_schedule.anchor;
+        due_at = due_at.or(schedule.anchor);
+        if rule.is_none() || current.recurrence.is_none() || reminder_edited {
+            schedule.reminder_offset = new_schedule.reminder_offset;
+        }
+    } else if rule.is_some() && reminder_edited {
+        schedule.reminder_offset = reminder_offset(due_at, remind_at);
+    }
     let notified_at = if remind_at == current.remind_at {
         current.notified_at
     } else {
@@ -197,7 +230,8 @@ pub(crate) async fn update(
     let item = sqlx::query_as(
         "UPDATE items SET
              list_id = ?, section_id = ?, title = ?, notes = ?, due_at = ?, remind_at = ?,
-             priority = ?, sort_order = ?, completed_at = ?, notified_at = ?, updated_at = ?
+             priority = ?, sort_order = ?, completed_at = ?, notified_at = ?, updated_at = ?,
+             recurrence = ?, recurrence_timezone = ?, recurrence_anchor = ?, recurrence_reminder_offset = ?
          WHERE id = ?
          RETURNING *",
     )
@@ -205,32 +239,165 @@ pub(crate) async fn update(
     .bind(section_id)
     .bind(title.unwrap_or(current.title))
     .bind(request.notes.unwrap_or(current.notes))
-    .bind(request.due_at.apply(current.due_at))
+    .bind(due_at)
     .bind(remind_at)
     .bind(request.priority.unwrap_or(current.priority))
     .bind(request.sort_order.unwrap_or(current.sort_order))
     .bind(request.completed_at.apply(current.completed_at))
     .bind(notified_at)
-    .bind(Timestamp::now())
+    .bind(now)
+    .bind(rule)
+    .bind(&schedule.timezone)
+    .bind(schedule.anchor)
+    .bind(schedule.reminder_offset)
     .bind(id)
     .fetch_one(&mut *tx)
     .await?;
 
+    if current.completed_at.is_none() {
+        advance(&mut tx, &item, &schedule, now).await?;
+    }
     tx.commit().await?;
     Ok(item)
 }
 
 /// Marks the item done now.
 pub(crate) async fn complete(pool: &SqlitePool, id: &ItemId) -> Result<Item, StoreError> {
+    let mut tx = begin_write(pool).await?;
+    let stored = find(&mut tx, id).await?;
+    if stored.item.completed_at.is_some() {
+        tx.commit().await?;
+        return Ok(stored.item);
+    }
     let now = Timestamp::now();
+    let item = sqlx::query_as(
+        "UPDATE items SET completed_at = ?, updated_at = ? WHERE id = ? RETURNING *",
+    )
+    .bind(now)
+    .bind(now)
+    .bind(id)
+    .fetch_one(&mut *tx)
+    .await?;
+    advance(&mut tx, &item, &stored.schedule, now).await?;
+    tx.commit().await?;
+    Ok(item)
+}
 
-    sqlx::query_as("UPDATE items SET completed_at = ?, updated_at = ? WHERE id = ? RETURNING *")
-        .bind(now)
-        .bind(now)
-        .bind(id)
-        .fetch_optional(pool)
-        .await?
-        .ok_or(StoreError::NotFound(Entity::Item))
+#[derive(sqlx::FromRow)]
+struct StoredItem {
+    #[sqlx(flatten)]
+    item: Item,
+    #[sqlx(flatten)]
+    schedule: Schedule,
+}
+
+#[derive(Default, sqlx::FromRow)]
+struct Schedule {
+    #[sqlx(rename = "recurrence_timezone")]
+    timezone: Option<String>,
+    #[sqlx(rename = "recurrence_anchor")]
+    anchor: Option<Timestamp>,
+    #[sqlx(rename = "recurrence_reminder_offset")]
+    reminder_offset: Option<i64>,
+    #[sqlx(rename = "recurrence_advanced")]
+    advanced: bool,
+}
+
+impl Schedule {
+    fn new(
+        recurrence: Option<(Recurrence, Tz)>,
+        due: Option<Timestamp>,
+        reminder: Option<Timestamp>,
+        now: Timestamp,
+    ) -> Result<Self, StoreError> {
+        let Some((rule, timezone)) = recurrence else {
+            return Ok(Self::default());
+        };
+        let anchor = due
+            .or(reminder)
+            .or_else(|| {
+                first_due(
+                    rule,
+                    None,
+                    MORNING,
+                    DateTime::<Utc>::from(now).with_timezone(&timezone),
+                )
+            })
+            .ok_or(OUT_OF_RANGE)?;
+        Ok(Self {
+            timezone: Some(timezone.name().to_owned()),
+            anchor: Some(anchor),
+            reminder_offset: reminder_offset(Some(anchor), reminder),
+            advanced: false,
+        })
+    }
+
+    fn zone(&self) -> Result<Option<Tz>, sqlx::Error> {
+        self.timezone
+            .as_deref()
+            .map(str::parse::<Tz>)
+            .transpose()
+            .map_err(|error| sqlx::Error::Decode(Box::new(error)))
+    }
+}
+
+fn reminder_offset(due: Option<Timestamp>, reminder: Option<Timestamp>) -> Option<i64> {
+    Some((DateTime::<Utc>::from(reminder?) - DateTime::<Utc>::from(due?)).num_seconds())
+}
+
+/// Caller holds the write lock. The completion, successor and its checklist commit together.
+async fn advance(
+    conn: &mut SqliteConnection,
+    item: &Item,
+    schedule: &Schedule,
+    now: Timestamp,
+) -> Result<(), StoreError> {
+    let (Some(rule), Some(completed_at)) = (item.recurrence, item.completed_at) else {
+        return Ok(());
+    };
+    if schedule.advanced {
+        return Ok(());
+    }
+    let (Some(anchor), Some(timezone), Some(due)) =
+        (schedule.anchor, schedule.zone()?, item.due_at)
+    else {
+        return Err(StoreError::Invalid(
+            "recurring item is missing its schedule",
+        ));
+    };
+    let next =
+        next_due(rule, timezone, anchor, due.max(now).max(completed_at)).ok_or(OUT_OF_RANGE)?;
+    let reminder = schedule
+        .reminder_offset
+        .map(|seconds| {
+            TimeDelta::try_seconds(seconds)
+                .and_then(|offset| next.checked_add(offset))
+                .ok_or(OUT_OF_RANGE)
+        })
+        .transpose()?;
+    let id = new_id::<ItemId>();
+    sqlx::query(
+        "INSERT INTO items
+             (id, list_id, section_id, title, notes, raw_input, due_at, remind_at, priority, sort_order,
+              recurrence, recurrence_timezone, recurrence_anchor, recurrence_reminder_offset, created_at, updated_at)
+         SELECT ?, list_id, section_id, title, notes, raw_input, ?, ?, priority, sort_order,
+                recurrence, recurrence_timezone, recurrence_anchor, recurrence_reminder_offset, ?, ?
+         FROM items WHERE id = ?",
+    )
+    .bind(&id)
+    .bind(next)
+    .bind(reminder)
+    .bind(now)
+    .bind(now)
+    .bind(&item.id)
+    .execute(&mut *conn)
+    .await?;
+    super::subtasks::copy_for_occurrence(conn, &item.id, &id).await?;
+    sqlx::query("UPDATE items SET recurrence_advanced = 1 WHERE id = ?")
+        .bind(&item.id)
+        .execute(conn)
+        .await?;
+    Ok(())
 }
 
 /// Moves the reminder to a new time and clears `notified_at` so it fires again.
@@ -301,7 +468,7 @@ pub(crate) async fn delete_capture(
     Ok(result.rows_affected())
 }
 
-async fn find(conn: &mut SqliteConnection, id: &ItemId) -> Result<Item, StoreError> {
+async fn find(conn: &mut SqliteConnection, id: &ItemId) -> Result<StoredItem, StoreError> {
     sqlx::query_as("SELECT * FROM items WHERE id = ?")
         .bind(id)
         .fetch_optional(conn)
@@ -367,6 +534,7 @@ mod tests {
                 title: "Needle".into(),
                 notes: String::new(),
                 raw_input: Some("Only original input".into()),
+                recurrence: None,
                 due_at: None,
                 remind_at: None,
                 priority: Priority::NONE,

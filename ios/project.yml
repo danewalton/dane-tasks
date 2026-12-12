@@ -28,6 +28,7 @@ targets:
     sources:
       - path: DaneTasks
       - path: WidgetShared
+      - path: ShareShared
     # Bundle ID and team come from here (see README).
     configFiles:
       Debug: Config/Signing.xcconfig
@@ -44,6 +45,28 @@ targets:
       - package: DaneTasksKit
       - target: DaneTasksWidgets
         embed: true
+      - target: DaneTasksShare
+        embed: true
+  DaneTasksShare:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: DaneTasksShare
+      - path: ShareShared
+      - path: WidgetShared/WidgetFile.swift
+    configFiles:
+      Debug: Config/Signing.xcconfig
+      Release: Config/Signing.xcconfig
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: "$(inherited).share"
+        INFOPLIST_FILE: DaneTasksShare/Info.plist
+        CODE_SIGN_ENTITLEMENTS: DaneTasksShare/Share.entitlements
+        APPLICATION_EXTENSION_API_ONLY: YES
+        TARGETED_DEVICE_FAMILY: "1"
+        SKIP_INSTALL: YES
+    dependencies:
+      - package: DaneTasksKit
   DaneTasksWidgets:
     type: app-extension
     platform: iOS

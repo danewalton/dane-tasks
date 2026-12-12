@@ -11,6 +11,11 @@ struct SearchView: View {
     /// deleted from a result row can drop out of the list.
     @State private var knownIDs: Set<String> = []
 
+    private struct SearchRequest: Equatable {
+        let text: String
+        let syncedAt: Date?
+    }
+
     init(api: any TasksAPI) {
         _search = State(initialValue: ItemSearch(api: api))
     }
@@ -54,7 +59,9 @@ struct SearchView: View {
         }
         .navigationTitle("Search")
         .searchable(text: $text, prompt: "Search tasks and notes")
-        .task(id: text) {
+        // A full refresh can add a server-created occurrence that wasn't in
+        // the search result IDs, even though the query hasn't changed.
+        .task(id: SearchRequest(text: text, syncedAt: store.lastSyncAt)) {
             // Wait for a pause in typing before asking the server.
             if !isTextEmpty {
                 try? await Task.sleep(for: .milliseconds(250))

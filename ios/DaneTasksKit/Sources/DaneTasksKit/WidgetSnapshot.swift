@@ -30,6 +30,8 @@ public struct WidgetPage: Sendable {
 
 public struct WidgetSnapshot: Codable, Equatable, Sendable {
     public let connectionID: UUID
+    /// Also used by the share sheet. Older widget snapshots lack this field.
+    public let inboxID: String?
     public let syncedAt: Date
     private let scheduled: [WidgetTask]
     private let inbox: [WidgetTask]
@@ -41,8 +43,15 @@ public struct WidgetSnapshot: Codable, Equatable, Sendable {
         self.syncedAt = syncedAt
         scheduled = state.scheduledItems(before: .distantFuture).map(WidgetTask.init)
         let queue = state.inboxItems()
+        inboxID = state.inbox?.id
         inboxCount = queue.count
         inbox = queue.prefix(Self.rowLimit).map(WidgetTask.init)
+    }
+
+    public func shareInbox(for connection: UUID) throws -> String {
+        guard connection == connectionID else { throw TaskEntryError.changedConnection }
+        guard let inboxID, !inboxID.isEmpty else { throw TaskEntryError.missingInbox }
+        return inboxID
     }
 
     public func page(for list: WidgetList, at now: Date, calendar: Calendar = .current) -> WidgetPage {

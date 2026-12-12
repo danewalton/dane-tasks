@@ -11,7 +11,7 @@ How to read the tables:
 
 ## Implemented
 
-Reconciled against the current code and docs on December 10, 2026. These are implemented in the repository; this does not confirm they are deployed or in the latest TestFlight build. Original IDs are kept for reference.
+These are implemented in the repository; this does not confirm they are deployed or in the latest TestFlight build. Original IDs are kept for reference.
 
 - [x] **Q1. Ask for notification permission after setup** (`ios`)
   The app asks once a server and token are saved, or when you tap **Register for Notifications**, not on first launch.
@@ -22,7 +22,7 @@ Reconciled against the current code and docs on December 10, 2026. These are imp
 - [x] **Q4. Keyboard shortcuts in the browser app** (`web`)
   `n` focuses the capture box, `/` focuses search, `g i` / `g t` go to Inbox / Today, `?` shows the list of shortcuts. Shortcuts are ignored while typing in a text box.
 - [x] **Q5. Capture from Siri and the Action Button with a Shortcut** (`docs`)
-  The [README](README.md#capture-with-an-apple-shortcut) has a step-by-step recipe that sends text to `POST /api/capture`, including token safety guidance. The proper in-app version is still F8.
+  The [README](README.md#capture-with-an-apple-shortcut) has an HTTP recipe for devices without the app. With the app installed, use F8 instead.
 - [x] **F1. Pull to refresh in Inbox** (`ios`)
   Inbox uses the same refreshable list view as List Detail.
 - [x] **F2. Show and reopen completed tasks** (`ios`)
@@ -39,6 +39,18 @@ Reconciled against the current code and docs on December 10, 2026. These are imp
   Inbox has no sections. On iOS, tap a task's title to rename it, or the rest of the row to pick a list (grouped by folder) and then a section. The task leaves Inbox only after the server saves the move.
 - [x] **Import from Apple Reminders** (`server`, `ios`)
   A one-time copy of one Apple Reminders list into Inbox, from iOS Settings. See the [iOS README](ios/README.md#import-from-apple-reminders) for what is copied and its limits.
+- [x] **F6. Share Extension** (`ios`)
+  [Share text or a web link to Tasks](ios/README.md#share-to-inbox), review the title and notes, and save it to Inbox. Shared links stay in the notes.
+- [x] **F8. Siri, Action Button, and Shortcuts actions** (`ios`)
+  [Add Task, Show Today, and Complete Task](ios/README.md#siri-shortcuts-and-action-button) use the app's saved connection. No token needs to be pasted into a shortcut.
+- [x] **F10. Daily digest** (`server`, `telegram`, `ios`)
+  Set `DAILY_DIGEST_TIME` for a [summary of overdue tasks and tasks due today](docs/daily-digest.md), with Done buttons. The server remembers each destination's local delivery date across restarts.
+- [x] **F19. Repeating tasks** (`server`, `web`, `ios`, `cli`, `telegram`)
+  Capture “every Monday” or set a repeat schedule. Completing the task creates the next occurrence, with a fresh checklist.
+- [x] **F20. Subtasks** (`server`, `web`, `ios`, `cli`)
+  Add, check off, rename, and delete steps without completing the parent.
+- [x] **O1. Calendar feed** (`server`)
+  [Subscribe in Calendar](README.md#subscribe-in-apple-calendar) to see open tasks with due dates. The private link is read-only and can be replaced without changing your app token.
 
 ## Remaining ideas
 
@@ -47,15 +59,12 @@ Reconciled against the current code and docs on December 10, 2026. These are imp
 | # | Idea | Help | Effort | Seen in | Notes |
 |---|------|------|--------|---------|-------|
 | F4 | Notification button tweaks | Medium | Easy | — | Option to require unlocking for **Complete**; add "Snooze 15 min". |
-| F6 | Share Extension | High | Medium | Things, Todoist, TickTick | Share a link or text from any app; it becomes a task with the link in the notes. |
 | F7 | Background refresh | Medium | Medium | — | Fresher data on open, and queued offline changes go out sooner. |
-| F8 | Siri, Action Button, and Shortcuts actions (App Intents) | High | Medium | Things, Todoist, TickTick | "Add task", "Show Today", "Complete task". Uses the Keychain token, so no token is pasted into a Shortcut. |
 
 ### Works across the apps
 
 | # | Idea | Help | Effort | Platforms | Seen in | Notes |
 |---|------|------|--------|-----------|---------|-------|
-| F10 | Daily digest | High | Medium | server, telegram, ios | Todoist, Microsoft To Do | A morning message with today's and overdue tasks, with Done buttons. Needs a "last sent" marker so a restart doesn't send it twice. |
 | F11 | Next 7 days view | Medium | Easy | web, ios, cli, telegram | Todoist (Upcoming), TickTick | Tasks grouped by day. `rem week`, `/week`. |
 | F12 | Move all overdue to today | Medium | Easy | web, ios, cli | Todoist, Reminders | One tap to clear yesterday's leftovers. |
 | F13 | Smart views | Medium | Easy | web, ios, cli | Reminders (Smart Lists), Todoist (Filters) | Built-in "No date", "High priority", and "Scheduled" views. |
@@ -64,8 +73,6 @@ Reconciled against the current code and docs on December 10, 2026. These are imp
 | F16 | Duplicate a task | Low | Easy | web, ios, cli | Todoist, TickTick | |
 | F17 | "This Evening" part of Today | Medium | Easy | web, ios, cli | Things | Tasks due after 6 PM today show in their own group. |
 | F18 | Someday | Medium | Easy | server, web, ios, cli | Things | A built-in list for tasks you don't want in Inbox or Today. |
-| F19 | Repeating tasks | High | Hard | server, web, ios, cli, telegram | All of them | Needs a new database field. Completing a task creates the next one. Capture would understand "every Monday". |
-| F20 | Subtasks | High | Medium | server, web, ios, cli | Todoist, TickTick, Reminders | Needs a new database field. F15 covers most of the need first. |
 | F21 | Tags | Medium | Medium | server, web, ios, cli | Todoist, Things, TickTick | `#errand`, `#waiting`, across lists. Needs a new table. |
 | F22 | More than one reminder per task | Medium | Medium | server, web, ios | Todoist, Reminders | For example, a heads-up the day before a bill is due. Needs a new table. |
 | F23 | Location reminders | Low | Hard | ios, server | Todoist, TickTick | |
@@ -92,12 +99,11 @@ Reconciled against the current code and docs on December 10, 2026. These are imp
 
 | # | Idea | Help | Effort | Platforms | Seen in | Notes |
 |---|------|------|--------|-----------|---------|-------|
-| O1 | Calendar feed | High | Medium | server | Todoist, TickTick | Due tasks show in Apple Calendar and on the Watch. Calendar apps can't send the API token, so the link holds its own long secret that you can replace. |
 | O2 | Read-only "today" text | Low | Easy | server, cli | — | For a tmux status bar or a Home Assistant screen. |
 
 ## A note on tokens
 
-Today there is one `API_TOKEN` that can do everything. Shortcuts, bookmarks, webhooks, and calendar links would all need to hold a token. Before adding C8 or O1, add limited tokens: one that can only add tasks, and one that can only read. Q5 and C6 use the main token on your own devices, which is fine for now, but keep it out of shared Shortcuts.
+`API_TOKEN` has full access. `CAPTURE_TOKEN` only adds tasks via `/api/capture`, and `CALENDAR_FEED_TOKEN` only reads the calendar subscription. Generate each separately. Never put the main token in a calendar URL or a shared shortcut.
 
 ## Notes
 

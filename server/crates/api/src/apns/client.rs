@@ -115,9 +115,12 @@ impl ApnsClient {
             Ok(response) => response,
             // Strip the URL: it holds the device token, which is a private identifier.
             Err(error) => {
-                let error = error.without_url();
-                return Delivery::Transient {
-                    reason: ErrorChain(&error).to_string(),
+                let connect = error.is_connect();
+                let reason = ErrorChain(&error.without_url()).to_string();
+                return if connect {
+                    Delivery::Transient { reason }
+                } else {
+                    Delivery::Unknown { reason }
                 };
             }
         };

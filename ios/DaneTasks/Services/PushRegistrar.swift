@@ -39,12 +39,26 @@ final class PushRegistrar {
         let actions = ReminderAction.allCases.map { action in
             UNNotificationAction(identifier: action.rawValue, title: action.title, options: [])
         }
+
         return UNNotificationCategory(
             identifier: ReminderNotification.categoryIdentifier,
             actions: actions,
             intentIdentifiers: [],
             options: []
         )
+    }
+
+    static var notificationCategories: Set<UNNotificationCategory> {
+        var categories: Set<UNNotificationCategory> = [reminderCategory]
+        for count in 0...DigestNotification.actionLimit {
+            let actions = (0..<count).map { index in
+                UNNotificationAction(identifier: DigestNotification.doneIdentifier(number: index + 1),
+                                     title: "Done #\(index + 1)", options: [])
+            }
+            categories.insert(UNNotificationCategory(identifier: DigestNotification.category(count: count),
+                                                      actions: actions, intentIdentifiers: [], options: []))
+        }
+        return categories
     }
 
     /// Call with allowPrompt only after saving credentials or an explicit tap.

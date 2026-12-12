@@ -9,18 +9,19 @@ pub use device::{Environment, RegisterDeviceRequest, TestPushResponse};
 pub use error::{ErrorBody, ErrorCode, ErrorDetail};
 pub use folder::{CreateFolderRequest, Folder, UpdateFolderRequest};
 pub use health::{HealthResponse, VersionResponse};
-pub use id::{FolderId, ItemId, ListId, SectionId};
+pub use id::{FolderId, ItemId, ListId, SectionId, SubtaskId};
 pub use import::{
     ImportRemindersRequest, ImportRemindersResponse, ImportedReminder, MAX_REMINDERS_PER_IMPORT,
 };
 pub use item::{
-    CreateItemRequest, InvalidPriority, Item, Priority, SearchItemsQuery, SearchItemsResponse,
-    SnoozeRequest, UpdateItemRequest,
+    CreateItemRequest, InvalidPriority, Item, Priority, Recurrence, SearchItemsQuery,
+    SearchItemsResponse, SnoozeRequest, UpdateItemRequest,
 };
 pub use list::{CreateListRequest, INBOX_LIST_NAME, List, UpdateListRequest};
 pub use patch::Patch;
 pub use section::{CreateSectionRequest, Section, UpdateSectionRequest};
 pub use state::{StateQuery, StateResponse};
+pub use subtask::{CreateSubtaskRequest, Subtask, UpdateSubtaskRequest};
 pub use timestamp::{Timestamp, TimestampError};
 
 mod capture;
@@ -35,4 +36,5 @@ mod list;
 mod patch;
 mod section;
 mod state;
+mod subtask;
 mod timestamp;

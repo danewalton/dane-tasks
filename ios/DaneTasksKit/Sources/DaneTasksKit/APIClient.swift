@@ -167,6 +167,11 @@ public protocol TasksAPI: Sendable {
     func snoozeItem(id: String, _ body: SnoozeRequest) async throws -> TaskItem
     func deleteItem(id: String) async throws
 
+    func fetchSubtasks(itemID: String) async throws -> [Subtask]
+    func createSubtask(itemID: String, title: String) async throws -> Subtask
+    func updateSubtask(itemID: String, id: String, _ body: SubtaskUpdate) async throws -> Subtask
+    func deleteSubtask(itemID: String, id: String) async throws
+
     func registerDevice(_ body: DeviceRegistration) async throws
     func unregisterDevice(token: String) async throws
     func sendTestPush() async throws -> TestPushResult
@@ -271,6 +276,22 @@ public struct APIClient: TasksAPI {
 
     public func deleteItem(id: String) async throws {
         try await callWithoutResult("DELETE", ["api", "items", id])
+    }
+
+    public func fetchSubtasks(itemID: String) async throws -> [Subtask] {
+        try await call("GET", ["api", "items", itemID, "subtasks"])
+    }
+
+    public func createSubtask(itemID: String, title: String) async throws -> Subtask {
+        try await call("POST", ["api", "items", itemID, "subtasks"], body: ["title": title])
+    }
+
+    public func updateSubtask(itemID: String, id: String, _ body: SubtaskUpdate) async throws -> Subtask {
+        try await call("PATCH", ["api", "items", itemID, "subtasks", id], body: body)
+    }
+
+    public func deleteSubtask(itemID: String, id: String) async throws {
+        try await callWithoutResult("DELETE", ["api", "items", itemID, "subtasks", id])
     }
 
     public func registerDevice(_ body: DeviceRegistration) async throws {

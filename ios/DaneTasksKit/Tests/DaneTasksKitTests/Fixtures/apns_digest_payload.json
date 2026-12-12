@@ -1,0 +1,12 @@
+{
+  "aps": {
+    "alert": {
+      "title": "Morning digest · 1 overdue · 1 today",
+      "body": "1. Overdue: Call dentist\n2. Today: Buy milk"
+    },
+    "sound": "default",
+    "badge": 2,
+    "category": "DAILY_DIGEST_2"
+  },
+  "digest_item_ids": ["01JF0B2C3D4E5F6G7H8J9K0M1N", "01JF0B2C3D4E5F6G7H8J9K0M1P"]
+}

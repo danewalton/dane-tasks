@@ -23,7 +23,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
     ) -> Bool {
         let center = UNUserNotificationCenter.current()
         center.delegate = self
-        center.setNotificationCategories([PushRegistrar.reminderCategory])
+        center.setNotificationCategories(PushRegistrar.notificationCategories)
         Task { await services.push.requestPermissionAndRegister(allowPrompt: false) }
         return true
     }
@@ -45,9 +45,21 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
     ) {
         // Read plain values here; the response object is not Sendable.
         let actionID = response.actionIdentifier
-        let itemID = ReminderNotification.itemID(from: response.notification.request.content.userInfo)
+        let content = response.notification.request.content
+        let itemID = ReminderNotification.itemID(from: content.userInfo)
+        let digestIDs = DigestNotification.itemIDs(category: content.categoryIdentifier, userInfo: content.userInfo)
         Task { @MainActor in
-            await self.handle(actionID: actionID, itemID: itemID)
+            if let digestIDs {
+                if let id = DigestNotification.itemID(for: actionID, in: digestIDs) {
+                    await self.handle(actionID: ReminderAction.complete.rawValue, itemID: id)
+                } else if actionID == UNNotificationDefaultActionIdentifier {
+                    let configured = self.services.settings.isConfigured
+                    self.services.router.showToday(isConfigured: configured)
+                    if configured { await self.services.store.refresh() }
+                }
+            } else {
+                await self.handle(actionID: actionID, itemID: itemID)
+            }
             completionHandler()
         }
     }

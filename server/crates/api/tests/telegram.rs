@@ -186,6 +186,46 @@ async fn text_is_captured_and_undo_removes_it() {
 }
 
 #[tokio::test]
+async fn repeating_text_and_duplicate_done_taps_schedule_one_successor() {
+    let (app, server) = telegram_app().await;
+    send_update(
+        &app,
+        Some(SECRET),
+        text_update(CHAT_ID, "Water every Monday"),
+    )
+    .await
+    .expect_status(StatusCode::OK);
+    let saved = app.state().await.items.remove(0);
+    assert_eq!(
+        saved.recurrence,
+        Some(dane_tasks_shared::Recurrence::Weekly)
+    );
+    let replies = bot_calls(&server, "sendMessage").await;
+    assert!(
+        replies[0]["text"]
+            .as_str()
+            .expect("text")
+            .contains("repeats weekly")
+    );
+    for _ in 0..2 {
+        send_update(
+            &app,
+            Some(SECRET),
+            button_update(CHAT_ID, &format!("done:{}", saved.id)),
+        )
+        .await
+        .expect_status(StatusCode::OK);
+    }
+    let items = app.state().await.items;
+    assert_eq!(items.len(), 2);
+    let next = items
+        .iter()
+        .find(|item| item.completed_at.is_none())
+        .expect("open successor");
+    assert!(next.due_at > saved.due_at);
+}
+
+#[tokio::test]
 async fn inbox_command_lists_items_and_done_completes_one() {
     let (app, server) = telegram_app().await;
     let inbox = app.inbox().await;

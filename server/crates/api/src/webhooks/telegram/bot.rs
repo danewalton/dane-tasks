@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use crate::config::{Secret, TelegramConfig};
@@ -44,7 +44,7 @@ pub(super) struct Button {
 
 /// A Bot API call that failed.
 #[derive(Debug, thiserror::Error)]
-pub(super) enum BotError {
+pub(crate) enum BotError {
     /// The request could not be sent or the reply could not be read. The URL is removed from
     /// the error because it contains the bot token.
     #[error("Telegram request failed")]
@@ -52,6 +52,19 @@ pub(super) enum BotError {
 
     #[error("Telegram returned HTTP {0}")]
     Status(reqwest::StatusCode),
+
+    #[error("Telegram did not accept the request")]
+    NotAccepted,
+}
+
+impl BotError {
+    /// A timeout or unreadable success response may follow a provider-accepted message.
+    pub(crate) fn definitely_failed(&self) -> bool {
+        match self {
+            Self::Status(_) | Self::NotAccepted => true,
+            Self::Request(error) => error.is_connect() || error.is_builder(),
+        }
+    }
 }
 
 impl Bot {
@@ -83,11 +96,18 @@ impl Bot {
         callback_id: &str,
         text: &str,
     ) -> Result<(), BotError> {
-        let body = json!({ "callback_query_id": callback_id, "text": text });
+        // Telegram rejects callback notices over 200 characters, even after a successful
+        // task completion. Titles in the database have no such limit.
+        let body = json!({ "callback_query_id": callback_id, "text": crate::capture::truncate(text, 200) });
         self.call("answerCallbackQuery", &body).await
     }
 
     async fn call(&self, method: &str, body: &impl Serialize) -> Result<(), BotError> {
+        #[derive(Deserialize)]
+        struct Ack {
+            ok: bool,
+        }
+
         let response = self
             .http
             .post(format!("{}/{method}", self.base_url.expose()))
@@ -101,6 +121,14 @@ impl Bot {
         if !status.is_success() {
             return Err(BotError::Status(status));
         }
-        Ok(())
+        let ack: Ack = response
+            .json()
+            .await
+            .map_err(|error| BotError::Request(error.without_url()))?;
+        if ack.ok {
+            Ok(())
+        } else {
+            Err(BotError::NotAccepted)
+        }
     }
 }

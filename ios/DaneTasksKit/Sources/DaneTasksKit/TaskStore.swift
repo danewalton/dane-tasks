@@ -75,6 +75,8 @@ public final class TaskStore {
     /// Bumped on every local change, so `refresh` can tell when a snapshot is stale.
     @ObservationIgnored private var revision = 0
     @ObservationIgnored private var activeWrites = 0
+    @ObservationIgnored private var needsOccurrenceRefresh = false
+    @ObservationIgnored private var writeWaiters: [CheckedContinuation<Void, Never>] = []
     @ObservationIgnored private var organizationNeedsRefresh = false
     @ObservationIgnored private var organizationWaiters: [CheckedContinuation<Void, Never>] = []
     @ObservationIgnored private var organizeSteps: [OrganizeStep] = []
@@ -130,18 +132,27 @@ public final class TaskStore {
         isRefreshing = true
         defer { isRefreshing = false }
 
-        let replay = await replayOutbox()
+        let replay = await drainOutbox()
+        await reloadSnapshot(replayError: replay.stoppedError)
+    }
 
+    private func reloadSnapshot(replayError: String?) async {
         // A local change can land while the snapshot is in flight. The snapshot
         // may miss it, and applying it would undo the change on screen. Fetch
         // again in that case, and keep the local state if it keeps changing.
         for _ in 0..<3 {
+            // A recurring completion returns the original, not the next task. Wait
+            // for overlapping writes rather than exhausting the snapshot retries.
+            while needsOccurrenceRefresh, activeWrites > 0 {
+                await withCheckedContinuation { writeWaiters.append($0) }
+            }
             let startRevision = revision
             do {
                 let snapshot = try await api.fetchState()
                 guard revision == startRevision, activeWrites == 0 else { continue }
                 applySnapshot(snapshot)
-                if let error = replay.stoppedError { syncError = error }
+                needsOccurrenceRefresh = false
+                if let replayError { syncError = replayError }
                 return
             } catch {
                 syncError = Self.message(for: error)
@@ -157,6 +168,12 @@ public final class TaskStore {
     /// (for example a deleted item) cannot block the queue forever.
     @discardableResult
     public func replayOutbox() async -> OutboxReplayReport {
+        let report = await drainOutbox()
+        await refreshNextOccurrenceIfNeeded(replayError: report.stoppedError)
+        return report
+    }
+
+    private func drainOutbox() async -> OutboxReplayReport {
         var report = OutboxReplayReport()
         guard !isReplaying else {
             report.skipped = true
@@ -691,12 +708,16 @@ public final class TaskStore {
 
     // MARK: - Other edits (optimistic, rolled back on failure)
 
-    public func updateItem(id: String, _ update: ItemUpdate) async {
+    @discardableResult
+    public func updateItem(id: String, _ update: ItemUpdate) async -> Bool {
         await waitForOrganization()
-        guard let previous = state.item(id: id) else { return }
+        guard let previous = state.item(id: id) else {
+            alertMessage = "This task no longer exists."
+            return false
+        }
         guard !previous.isPlaceholder else {
             alertMessage = "This item is still waiting to sync."
-            return
+            return false
         }
         beginWrite()
         defer { endWrite() }
@@ -704,9 +725,11 @@ public final class TaskStore {
         do {
             let saved = try await api.updateItem(id: id, update)
             mutateState { $0.upsert(saved) }
+            return true
         } catch {
             mutateState { $0.upsert(previous) }
             alertMessage = Self.message(for: error)
+            return false
         }
     }
 
@@ -866,6 +889,19 @@ public final class TaskStore {
     }
 
     private func perform(_ mutation: PendingMutation, mayOvertakeQueue: Bool) async -> PerformOutcome {
+        let outcome = await performMutation(mutation, mayOvertakeQueue: mayOvertakeQueue)
+        await refreshNextOccurrenceIfNeeded(replayError: outbox.isEmpty ? nil : syncError)
+        return outcome
+    }
+
+    private func refreshNextOccurrenceIfNeeded(replayError: String?) async {
+        guard needsOccurrenceRefresh, !isRefreshing, !isReplaying else { return }
+        isRefreshing = true
+        defer { isRefreshing = false }
+        await reloadSnapshot(replayError: replayError)
+    }
+
+    private func performMutation(_ mutation: PendingMutation, mayOvertakeQueue: Bool) async -> PerformOutcome {
         await waitForOrganization()
         let previous = mutation.itemID.flatMap { state.item(id: $0) }
         if previous?.isPlaceholder == true {
@@ -882,7 +918,7 @@ public final class TaskStore {
             // Older changes are still queued. Queue this one behind them so the
             // server sees them in the order the user made them.
             let entry = enqueue(mutation, error: nil)
-            let report = await replayOutbox()
+            let report = await drainOutbox()
             if report.dropped.contains(where: { $0.id == entry.id }) {
                 return .failed(alertMessage ?? "The server rejected the queued change.")
             }
@@ -915,6 +951,9 @@ public final class TaskStore {
     }
 
     private func applySent(_ mutation: PendingMutation, _ result: SendResult) {
+        if case .complete = mutation, case .item(let original) = result, original.recurrence != nil {
+            needsOccurrenceRefresh = true
+        }
         mutateState { state in
             switch result {
             case .item(let item):
@@ -987,6 +1026,11 @@ public final class TaskStore {
     private func endWrite() {
         activeWrites -= 1
         revision &+= 1
+        if activeWrites == 0 {
+            let waiters = writeWaiters
+            writeWaiters.removeAll()
+            for waiter in waiters { waiter.resume() }
+        }
     }
 
     /// One past the last folder or top-level list, so a new one shows last.

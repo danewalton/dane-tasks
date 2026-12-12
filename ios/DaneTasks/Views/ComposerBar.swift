@@ -1,9 +1,9 @@
+import DaneTasksKit
 import SwiftUI
 
 /// A keyboard-anchored bar for adding tasks one after another.
 ///
-/// Attach it to a screen with `.safeAreaInset(edge: .bottom) { ComposerBar(placeholder: "New Task", destinationLabel: "Groceries · Produce") { text in await add(text) } }`.
-/// `onSubmit` receives the trimmed text and returns whether it was added; on `true` the field
+/// `onSubmit` receives the trimmed text and optional repeat rule; on success the field
 /// clears and keeps focus so several tasks can be typed in a row, on `false` the text stays.
 /// The destination chip and a Done button appear while the field is focused; `onDismiss` runs when
 /// the user taps Done or the field loses focus, so the host can hide the bar. Pass `autofocus: true`
@@ -14,9 +14,10 @@ struct ComposerBar: View {
     var destinationLabel: String?
     var autofocus = false
     var onDismiss: (() -> Void)?
-    var onSubmit: (String) async -> Bool
+    var onSubmit: (String, TaskRecurrence?) async -> Bool
 
     @State private var text = ""
+    @State private var recurrence: TaskRecurrence?
     @State private var isSubmitting = false
     @State private var isRefocusing = false
     @FocusState private var isFocused: Bool
@@ -58,6 +59,16 @@ struct ComposerBar: View {
                     .accessibilityLabel("Adding to \(destinationLabel)")
             }
             Spacer(minLength: 0)
+            Menu {
+                RecurrencePicker(selection: $recurrence)
+                    .pickerStyle(.inline)
+            } label: {
+                Label(recurrence?.label ?? "Repeat", systemImage: "repeat")
+                    .font(.subheadline)
+            }
+            .accessibilityLabel("Repeat")
+            .accessibilityValue(recurrence?.label ?? "Never")
+            .disabled(isSubmitting)
             Button("Done") {
                 Haptics.selectionChanged()
                 isFocused = false
@@ -116,11 +127,12 @@ struct ComposerBar: View {
         isRefocusing = true
         isFocused = true
         Task {
-            let added = await onSubmit(value)
+            let added = await onSubmit(value, recurrence)
             isSubmitting = false
             if added {
                 // Keep anything typed while the task was being added.
                 if trimmed == value { text = "" }
+                recurrence = nil
                 Haptics.tap()
             } else {
                 Haptics.warning()
@@ -140,7 +152,7 @@ private struct ComposerBarModifier: ViewModifier {
     @Binding var isPresented: Bool
     let placeholder: String
     let destinationLabel: String?
-    let onSubmit: (String) async -> Bool
+    let onSubmit: (String, TaskRecurrence?) async -> Bool
 
     func body(content: Content) -> some View {
         content
@@ -169,7 +181,7 @@ extension View {
         isPresented: Binding<Bool>,
         placeholder: String = "New Task",
         destinationLabel: String? = nil,
-        onSubmit: @escaping (String) async -> Bool
+        onSubmit: @escaping (String, TaskRecurrence?) async -> Bool
     ) -> some View {
         modifier(ComposerBarModifier(
             isPresented: isPresented,
@@ -196,7 +208,7 @@ private extension View {
 #Preview {
     Color(.systemGroupedBackground)
         .safeAreaInset(edge: .bottom) {
-            ComposerBar(placeholder: "New Task", destinationLabel: "Groceries · Produce", autofocus: true) { _ in
+            ComposerBar(placeholder: "New Task", destinationLabel: "Groceries · Produce", autofocus: true) { _, _ in
                 try? await Task.sleep(for: .milliseconds(400))
                 return true
             }

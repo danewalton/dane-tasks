@@ -8,7 +8,7 @@ All components build against the schema, HTTP API, and APNs payloads defined her
 - **No Apple Reminders sync:** The iOS app talks directly to this server and caches the latest state locally for fast launch.
 - **Separate `due_at` and `remind_at`:** `due_at` is when a task is due; `remind_at` is when APNs should ping you. Both are stored as UTC ISO-8601 (`YYYY-MM-DDTHH:MM:SSZ`).
 - **Keep `raw_input`:** Every LLM-parsed item stores the original text so a bad parse never loses what you typed.
-- **Single-user auth:** One long random bearer token (`Authorization: Bearer <API_TOKEN>`) over HTTPS via Cloudflare Tunnel.
+- **Single-user auth:** One full-access bearer token over HTTPS. Optional separate secrets can add tasks or read the calendar feed, but cannot manage existing tasks.
 
 ## 2. SQLite Schema
 
@@ -52,6 +52,11 @@ CREATE TABLE items (
   due_at       TEXT,                         -- UTC ISO-8601
   remind_at    TEXT,                         -- UTC ISO-8601
   priority     INTEGER NOT NULL DEFAULT 0,   -- 0=none, 1=low, 2=med, 3=high
+  recurrence   TEXT CHECK (recurrence IN ('daily','weekdays','weekly','monthly')),
+  recurrence_timezone TEXT,                  -- internal scheduling fields, not part of Item JSON
+  recurrence_anchor TEXT,
+  recurrence_reminder_offset INTEGER,
+  recurrence_advanced INTEGER NOT NULL DEFAULT 0,
   sort_order   INTEGER NOT NULL DEFAULT 0,
   completed_at TEXT,                         -- NULL when open
   notified_at  TEXT,                         -- set when APNs push succeeds
@@ -67,10 +72,24 @@ CREATE TABLE reminder_imports (
   PRIMARY KEY (installation_id, external_id)
 );
 
+CREATE TABLE subtasks (
+  id         TEXT PRIMARY KEY NOT NULL,
+  item_id    TEXT NOT NULL REFERENCES items(id) ON DELETE CASCADE,
+  title      TEXT NOT NULL,
+  completed  INTEGER NOT NULL DEFAULT 0 CHECK (completed IN (0, 1)),
+  sort_order INTEGER NOT NULL,
+  UNIQUE(item_id, sort_order)
+);
+
 CREATE TABLE device_tokens (
   token        TEXT PRIMARY KEY,
   environment  TEXT NOT NULL CHECK (environment IN ('sandbox', 'production')),
   updated_at   TEXT NOT NULL
+);
+
+CREATE TABLE daily_digest_markers (
+  recipient  TEXT PRIMARY KEY NOT NULL,
+  local_date TEXT NOT NULL
 );
 
 CREATE INDEX idx_lists_folder ON lists(folder_id, sort_order);
@@ -89,7 +108,7 @@ The server sets `journal_mode = WAL`, `foreign_keys = ON`, `synchronous = NORMAL
 
 ## 3. HTTP API Contract
 
-All `/api/*` routes require `Authorization: Bearer <API_TOKEN>` (except webhook routes, which verify their own webhook secret). `/healthz`, `/version`, `/quick-add`, and `/app` are unauthenticated.
+All `/api/*` routes require `Authorization: Bearer <API_TOKEN>` except webhook routes, which verify their own secret, and `POST /api/capture`, which also accepts a `CAPTURE_TOKEN` bearer. `/healthz`, `/version`, `/quick-add`, and `/app` are unauthenticated. `GET /calendar/<CALENDAR_FEED_TOKEN>.ics` returns a read-only iCalendar subscription of open tasks with due dates. Unset or incorrect feed secrets return 404. See [calendar setup and rotation](../README.md#subscribe-in-apple-calendar).
 
 ### JSON Conventions
 
@@ -204,8 +223,8 @@ All `/api/*` routes require `Authorization: Bearer <API_TOKEN>` (except webhook 
   - Includes all matching open tasks and tasks completed in the last 30 days (inclusive, measured by server time). Old completed tasks and `raw_input` are not searched.
   - Open tasks come first, then completed tasks; within each group order is `list_id`, `sort_order`, `created_at`, `id`. There is no client-specific filtering or result limit.
   - An empty result is `{ "items": [] }`. Clients show errors, not an empty-results message, if the request fails.
-- `POST /api/items` — direct create `{ list_id, section_id?, title, notes?, due_at?, remind_at?, priority? }` → `201`
-- `PATCH /api/items/:id` — partial update for title, notes, `list_id`, `section_id`, `due_at`, `remind_at`, `priority`, `sort_order`, `completed_at`.
+- `POST /api/items` — direct create `{ list_id, section_id?, title, notes?, due_at?, remind_at?, recurrence?, priority? }` → `201`
+- `PATCH /api/items/:id` — partial update for title, notes, `list_id`, `section_id`, `due_at`, `remind_at`, `recurrence`, `priority`, `sort_order`, `completed_at`.
   - **Rule:** If `remind_at` is updated to a new timestamp, the server clears `notified_at = NULL` so the snoozed/rescheduled reminder fires again.
   - `completed_at: null` reopens a completed item.
   - If `list_id` changes and `section_id` is left out, `section_id` becomes `null`, because the old section belongs to the old list.
@@ -213,6 +232,26 @@ All `/api/*` routes require `Authorization: Bearer <API_TOKEN>` (except webhook 
 - `POST /api/items/:id/complete` — sets `completed_at = now` → `200`
 - `POST /api/items/:id/snooze` — `{ "minutes": 60 }` or `{ "until": "<ISO-8601>" }` → updates `remind_at` and clears `notified_at` → `200`. Send exactly one of the two; `minutes` must be greater than `0`. Otherwise `400`.
 - `DELETE /api/items/:id` → `204`
+
+### Repeating tasks
+
+- `recurrence` is `null` (one-off), `"daily"`, `"weekdays"` (Monday–Friday), `"weekly"`, or `"monthly"`. Omit it on PATCH to leave it alone; set it to `null` to stop repeating. To change the series, edit its open occurrence, not a completed predecessor.
+- Capture understands “water plants every Monday” even when the LLM is unavailable: the first due date is the next Monday at 09:00 in the capture's IANA time zone (today if the slot has not passed). “Every Monday at 2pm” sets both due and reminder. The fallback keeps its usual warning. CLI free text and Telegram use this same pipeline. Direct creates and newly enabled rules use `DEFAULT_TIMEZONE`. The zone stays with the series.
+- A repeating task uses its due time as the schedule anchor. Without one it uses its reminder or the next local 09:00 (skipping weekends for `weekdays`). Editing the due time or cadence resets the anchor. Monthly tasks clamp to the last day of shorter months, then return to the original day. Local times in a DST gap move to the next valid minute; a repeated clock time uses the earlier instant.
+- `POST /api/items/:id/complete` and a PATCH that changes an open task to completed return the completed **original**. In the same transaction, the server creates one open successor strictly after the previous due time, completion time, and server time. Missed slots aren't replayed. The successor copies title, notes, source text, placement, priority, sort order, and reminder offset from due; it has a new ID, a fresh unchecked checklist, and no completion or notification history.
+- Snoozing changes only this occurrence. PATCH `remind_at` to change the reminder offset for future occurrences.
+- Duplicate/concurrent completions never create extra tasks. Reopening historical work does **not** remove its successor or undo its edits; completing it again does not regenerate the successor, even if it was manually deleted.
+
+### Subtasks
+
+These authenticated routes manage a task's checklist separately from the item and `/api/state`.
+
+- `GET /api/items/:id/subtasks` → `200` with a plain array in creation order, e.g. `[{"id":"…","title":"Pack charger","completed":false}]`. An empty checklist is `[]`.
+- `POST /api/items/:id/subtasks` — `{ "title": "Pack charger" }` appends an unchecked subtask → `201` with the new subtask.
+- `PATCH /api/items/:id/subtasks/:subtask_id` — `{ title?, completed? }` updates one or both fields → `200` with the updated subtask.
+- `DELETE /api/items/:id/subtasks/:subtask_id` → `204`.
+
+Titles are trimmed and cannot be blank. Empty patches, nulls, and incorrect field types return `400`; missing parents or children (including children belonging to a different task) return `404`. Completing or reopening a parent does not toggle its checkboxes, and checking all children does not complete the parent. Deleting the parent deletes its checklist. Clients refetch the checklist when opening the task's detail view.
 
 ### Apple Reminders Import
 
@@ -304,6 +343,8 @@ iOS registers category `REMINDER_ACTIONS` with actions:
 - `SNOOZE_1H` — calls `POST /api/items/:id/snooze` with `{ "minutes": 60 }`
 - `SNOOZE_TOMORROW` — calls `POST /api/items/:id/snooze` with tomorrow 09:00 local time
 
+The [daily digest](daily-digest.md) is a separate, optional alert. Its `digest_item_ids` array matches the numbered tasks shown in the message, and its category is `DAILY_DIGEST_0` through `DAILY_DIGEST_4`, depending on the number of buttons. A `DIGEST_DONE_n` action completes the nth displayed task, not the nth task currently in Today.
+
 ## 5. Server Environment Variables
 
 | Variable | Required | Purpose |
@@ -311,10 +352,13 @@ iOS registers category `REMINDER_ACTIONS` with actions:
 | `BIND_ADDR` | No (`0.0.0.0:8080`) | HTTP listen address |
 | `DATABASE_URL` | Yes | SQLite path, e.g. `sqlite:///data/tasks.db?mode=rwc` |
 | `API_TOKEN` | Yes | Bearer token for `/api/*` |
+| `CAPTURE_TOKEN` | No | Add-only bearer for `POST /api/capture`. Generate with `openssl rand -hex 32`. |
+| `CALENDAR_FEED_TOKEN` | No | Calendar subscription URL secret. Generate separately with `openssl rand -hex 32`. |
 | `LLM_API_BASE` | Yes | OpenAI-compatible API base URL |
 | `LLM_API_KEY` | Yes | API key for capture parsing |
 | `LLM_MODEL` | No (`gpt-4o-mini`) | Fast structured-output model |
 | `DEFAULT_TIMEZONE` | No (`America/Los_Angeles`) | Fallback IANA timezone |
+| `DAILY_DIGEST_TIME` | No (off) | Time for the daily digest in `DEFAULT_TIMEZONE`, e.g. `08:00` |
 | `APNS_KEY_PATH` | No (disables push if unset) | Path to Apple `.p8` Auth Key |
 | `APNS_KEY_ID` | If APNs enabled | 10-char Apple Key ID |
 | `APNS_TEAM_ID` | If APNs enabled | 10-char Apple Team ID |

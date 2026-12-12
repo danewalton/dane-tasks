@@ -18,6 +18,7 @@ struct QuickCaptureSheet: View {
         "Buy milk tomorrow at 5pm",
         "Call the dentist next Monday morning",
         "Add eggs and spinach to groceries",
+        "Water the plants every Monday",
     ]
 
     private var trimmed: String { text.trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -199,6 +200,10 @@ struct QuickCaptureSheet: View {
                     }
                     if let remindAt = item.remindAt, remindAt != item.dueAt {
                         MetaLabel(text: BadgeText.string(for: remindAt), systemImage: "bell.fill")
+                    }
+                    if let recurrence = item.recurrence {
+                        MetaLabel(text: recurrence.label, systemImage: "repeat")
+                            .accessibilityLabel("Repeats \(recurrence.rawValue)")
                     }
                 }
             }

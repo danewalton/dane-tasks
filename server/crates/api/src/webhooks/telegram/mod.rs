@@ -51,7 +51,38 @@ const LIST_TITLE_UNITS: usize = 120;
 /// Longest item title shown on a Done button.
 const BUTTON_TITLE_CHARS: usize = 40;
 
+impl Bot {
+    pub(crate) async fn send_digest(
+        &self,
+        chat_id: i64,
+        digest: &crate::scheduler::digest::Digest,
+    ) -> Result<(), bot::BotError> {
+        let reply = Reply {
+            text: format!(
+                "{}\n{}",
+                digest.heading(),
+                digest.body(digest.entries.len())
+            ),
+            buttons: digest
+                .entries
+                .iter()
+                .enumerate()
+                .map(|(i, entry)| Button {
+                    label: format!(
+                        "Done #{} · {}",
+                        i + 1,
+                        capture::truncate(&entry.title, BUTTON_TITLE_CHARS)
+                    ),
+                    data: Callback::Done(entry.id.clone()).to_data(),
+                })
+                .collect(),
+        };
+        self.send_message(chat_id, &reply).await
+    }
+}
+
 const HELP: &str = "Send any text to save it as tasks.\n\
+Try 'water plants every Monday' for a repeating task.\n\
 /today shows what is due today or overdue.\n\
 /inbox shows open Inbox items.\n\
 /find <text> searches titles and notes (open and last 30 days completed).";
@@ -250,6 +281,9 @@ fn item_list(heading: &str, items: &[Item], timezone: Tz, empty: &str) -> Reply 
         let title = listed_title(&item.title);
         shortened |= title != item.title;
         text.push_str(&title);
+        if let Some(rule) = item.recurrence {
+            text.push_str(&format!(" (repeats {rule})"));
+        }
         if item.completed_at.is_some() {
             text.push_str(" (completed)");
         }
@@ -309,6 +343,9 @@ fn describe(item: &Item, lists: &[List], sections: &[Section], timezone: Tz) -> 
     }
     if let Some(remind_at) = item.remind_at {
         details.push(format!("remind {}", local_time(remind_at, timezone)));
+    }
+    if let Some(rule) = item.recurrence {
+        details.push(format!("repeats {rule}"));
     }
 
     if details.is_empty() {

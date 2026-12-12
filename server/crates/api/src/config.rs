@@ -8,6 +8,7 @@ use std::net::{AddrParseError, SocketAddr};
 use std::num::ParseIntError;
 use std::path::PathBuf;
 
+use chrono::NaiveTime;
 use chrono_tz::Tz;
 use subtle::ConstantTimeEq;
 
@@ -22,9 +23,13 @@ pub struct Config {
     pub bind_addr: SocketAddr,
     pub database_url: String,
     pub api_token: Secret,
+    pub capture_token: Option<Secret>,
+    pub calendar_feed_token: Option<Secret>,
 
     /// Used when a capture request does not name a time zone.
     pub default_timezone: Tz,
+    /// Optional daily digest, at this wall-clock time in `default_timezone`.
+    pub daily_digest_time: Option<NaiveTime>,
 
     pub llm: LlmConfig,
     pub apns: Option<ApnsConfig>,
@@ -113,11 +118,36 @@ impl Config {
                     source,
                 })?;
 
+        let api_token: Secret = env.required("API_TOKEN")?.into();
+        let capture_token = scoped_token(&env, "CAPTURE_TOKEN", &api_token)?;
+        let calendar_feed_token = scoped_token(&env, "CALENDAR_FEED_TOKEN", &api_token)?;
+        if capture_token
+            .as_ref()
+            .zip(calendar_feed_token.as_ref())
+            .is_some_and(|(capture, feed)| capture.matches(feed.expose()))
+        {
+            return Err(ConfigError::TokenReuse);
+        }
+
         Ok(Self {
             bind_addr,
             database_url: env.required("DATABASE_URL")?,
-            api_token: env.required("API_TOKEN")?.into(),
+            api_token,
+            capture_token,
+            calendar_feed_token,
             default_timezone,
+            daily_digest_time: env
+                .optional("DAILY_DIGEST_TIME")
+                .map(|time| {
+                    if !matches!(
+                        time.as_bytes(),
+                        [b'0'..=b'9', b'0'..=b'9', b':', b'0'..=b'9', b'0'..=b'9']
+                    ) {
+                        return Err(ConfigError::DigestTime);
+                    }
+                    NaiveTime::parse_from_str(&time, "%H:%M").map_err(|_| ConfigError::DigestTime)
+                })
+                .transpose()?,
             llm: LlmConfig {
                 api_base: env.required("LLM_API_BASE")?,
                 api_key: env.required("LLM_API_KEY")?.into(),
@@ -130,6 +160,23 @@ impl Config {
             email: email(&env)?,
         })
     }
+}
+
+fn scoped_token(
+    env: &Env<impl Fn(&str) -> Option<String>>,
+    name: &'static str,
+    api_token: &Secret,
+) -> Result<Option<Secret>, ConfigError> {
+    let Some(value) = env.optional(name) else {
+        return Ok(None);
+    };
+    if api_token.matches(&value) {
+        return Err(ConfigError::TokenReuse);
+    }
+    if value.len() != 64 || !value.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err(ConfigError::ScopedToken { name });
+    }
+    Ok(Some(value.into()))
 }
 
 fn apns(env: &Env<impl Fn(&str) -> Option<String>>) -> Result<Option<ApnsConfig>, ConfigError> {
@@ -253,6 +300,14 @@ impl fmt::Debug for Secret {
 /// A setting that is missing or invalid.
 #[derive(Debug, thiserror::Error)]
 pub enum ConfigError {
+    #[error(
+        "{name} must be a separate 64-character hex token; generate it with openssl rand -hex 32"
+    )]
+    ScopedToken { name: &'static str },
+
+    #[error("API_TOKEN, CAPTURE_TOKEN, and CALENDAR_FEED_TOKEN must be different")]
+    TokenReuse,
+
     #[error("required environment variable {name} is not set")]
     Missing { name: &'static str },
 
@@ -272,6 +327,9 @@ pub enum ConfigError {
 
     #[error("TELEGRAM_ALLOWED_CHAT_ID is not a whole number")]
     TelegramChatId(#[source] ParseIntError),
+
+    #[error("DAILY_DIGEST_TIME must be a local 24-hour time such as 08:00")]
+    DigestTime,
 
     #[error("EMAIL_ALLOWED_SENDERS does not list any email address")]
     NoEmailSenders,
@@ -330,6 +388,43 @@ mod tests {
                 matches!(result, Err(ConfigError::Missing { name: missing }) if missing == name),
                 "without {name}: {result:?}"
             );
+        }
+    }
+
+    #[test]
+    fn digest_is_opt_in_and_requires_a_wall_clock_time() {
+        for value in ["", "  "] {
+            assert!(
+                load(&[("DAILY_DIGEST_TIME", value)])
+                    .expect("disabled")
+                    .daily_digest_time
+                    .is_none()
+            );
+        }
+        assert_eq!(
+            load(&[("DAILY_DIGEST_TIME", "08:05")])
+                .expect("enabled")
+                .daily_digest_time,
+            chrono::NaiveTime::from_hms_opt(8, 5, 0)
+        );
+        for value in ["24:00", "8:00", "8: 01", "08:60", "8 AM"] {
+            assert!(matches!(
+                load(&[("DAILY_DIGEST_TIME", value)]),
+                Err(ConfigError::DigestTime)
+            ));
+        }
+    }
+
+    #[test]
+    fn scoped_tokens_require_distinct_secrets_and_never_report_the_value() {
+        let key = "a".repeat(64);
+        for extra in [
+            vec![("CALENDAR_FEED_TOKEN", "too-short")],
+            vec![("CAPTURE_TOKEN", &key), ("API_TOKEN", &key)],
+            vec![("CAPTURE_TOKEN", &key), ("CALENDAR_FEED_TOKEN", &key)],
+        ] {
+            let error = load(&extra).expect_err("unsafe scoped credential");
+            assert!(!error.to_string().contains(&key));
         }
     }
 

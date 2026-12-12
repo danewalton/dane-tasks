@@ -247,6 +247,64 @@ function texts(node) {
   return descendants(node).map((child) => child.textContent).join(" ");
 }
 
+test("repeat edits require a due date and clearing the schedule sends null", async () => {
+  const ui = app();
+  seed(ui, [item("task")]);
+  const calls = [];
+  ui.set("save", (method, path, body) => calls.push({ method, path, body: plain(body) }));
+  ui.run("api = save; load = async () => {}; openEditor(data.items[0]);");
+  ui.element("edit-repeat").value = "weekly";
+  await ui.element("edit-form").fire("submit");
+  assert.equal(calls.length, 0);
+  assert.match(ui.element("edit-status").textContent, /due date/);
+  ui.element("edit-due").value = "2026-12-14T09:00";
+  await ui.element("edit-form").fire("submit");
+  assert.equal(calls[0].body.recurrence, "weekly");
+  ui.run('openEditor({...data.items[0], recurrence: "weekly", due_at: "2026-12-14T17:00:00Z"});');
+  ui.element("edit-repeat").value = "";
+  await ui.element("edit-form").fire("submit");
+  assert.equal(calls[1].body.recurrence, null);
+});
+
+test("subtasks save on the selected parent and reload before retrying an unconfirmed write", async () => {
+  const ui = app();
+  seed(ui, [item("parent")]);
+  const calls = [];
+  let child;
+  ui.set("request", async (method, path, body) => {
+    calls.push({ method, path });
+    if (method === "GET") return child ? [child] : [];
+    if (method === "POST") return child = { id: "step", title: body.title, completed: false };
+    if (method === "DELETE") throw new Error("Offline");
+    return child = { ...child, ...body };
+  });
+  await ui.run("api = request; openSubtasks(data.items[0]);");
+  assert.match(ui.element("subtask-status").textContent, /No subtasks/);
+  ui.element("subtask-title").value = " First step ";
+  await ui.element("subtask-form").fire("submit");
+  assert.equal(child.title, "First step");
+  let row = ui.element("subtask-list").firstChild;
+  row.childNodes[1].fire("click");
+  ui.element("subtask-title").value = "Renamed";
+  await ui.element("subtask-form").fire("submit");
+  row = ui.element("subtask-list").firstChild;
+  const check = row.firstChild.firstChild;
+  check.checked = true;
+  await check.fire("change");
+  assert.match(ui.element("subtask-status").textContent, /1 of 1 complete/);
+  await ui.run('saveSubtask("DELETE", "step")');
+  assert.equal(ui.element("subtask-fields").disabled, true);
+  assert.match(ui.element("subtask-status").textContent, /Offline/);
+  await ui.element("subtask-retry").fire("click");
+  assert.equal(ui.element("subtask-fields").disabled, false);
+  assert.match(texts(ui.element("subtask-list")), /Renamed/);
+  assert.deepEqual(calls.map(c => [c.method, c.path]), [
+    ["GET", "/api/items/parent/subtasks"], ["POST", "/api/items/parent/subtasks"],
+    ["PATCH", "/api/items/parent/subtasks/step"], ["PATCH", "/api/items/parent/subtasks/step"],
+    ["DELETE", "/api/items/parent/subtasks/step"], ["GET", "/api/items/parent/subtasks"],
+  ]);
+});
+
 test("search trims and URL-encodes a literal server query without replacing the state cache", async () => {
   const ui = app();
   seed(ui, [item("cached")]);

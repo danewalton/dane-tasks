@@ -113,6 +113,79 @@ final class TaskStoreTests: XCTestCase {
         XCTAssertNil(store.alertMessage)
     }
 
+    func testRecurringCompletionUsesServerSuccessorOnlineAndAfterOfflineReplay() async throws {
+        var initial = try Fixture.state()
+        let original = edited(try XCTUnwrap(initial.item(id: Fixture.milkID))) { $0.recurrence = .daily }
+        initial.upsert(original)
+        let completed = edited(original) { $0.completedAt = now }
+        let successor = edited(original) { $0.id = "server-next"; $0.dueAt = date("2026-12-10T09:00:00Z") }
+        var updated = initial
+        updated.upsert(completed)
+        updated.upsert(successor)
+        let snapshot = updated
+        let complete = "POST /api/items/\(original.id)/complete"
+        let online: MockServer.Handler = { request in
+            MockServer.describe(request) == complete ? Respond.json(completed) : Respond.json(snapshot)
+        }
+
+        for offline in [false, true] {
+            let server = MockServer(handler: online)
+            if offline { server.handler = { _ in throw Respond.offline } }
+            let (store, cache) = try makeStore(server, state: initial)
+            await store.complete(itemID: original.id)
+            if offline {
+                XCTAssertEqual(server.calls, [complete])
+                XCTAssertEqual(store.state.items.count, initial.items.count, "never invent a successor on the device")
+                XCTAssertEqual(cache.loadState()?.item(id: original.id)?.recurrence, .daily)
+                XCTAssertEqual(cache.loadOutbox().count, 1)
+                server.handler = online
+                let relaunched = TaskStore(api: server.client, cache: cache)
+                await relaunched.refresh()
+                XCTAssertEqual(relaunched.state, snapshot)
+            } else {
+                XCTAssertEqual(store.state, snapshot)
+            }
+            XCTAssertEqual(server.calls, (offline ? [complete] : []) + [complete, "GET /api/state"])
+            XCTAssertEqual(cache.loadState(), snapshot)
+            XCTAssertTrue(cache.loadOutbox().isEmpty)
+        }
+    }
+
+    func testSuccessorRefreshWaitsForOverlappingEditAndDoesNotReplayCompletionAfterReadFailure() async throws {
+        let initial = try Fixture.state()
+        let original = try XCTUnwrap(initial.item(id: Fixture.milkID))
+        let completed = edited(original) { $0.recurrence = .weekly; $0.completedAt = now }
+        let other = try XCTUnwrap(initial.item(id: Fixture.dentistID))
+        let gate = Gate()
+        let server = MockServer { request in
+            switch request.httpMethod {
+            case "PATCH":
+                await gate.wait()
+                return Respond.json(edited(other) { $0.title = "Saved" })
+            case "POST": return Respond.json(completed)
+            default: throw Respond.offline
+            }
+        }
+        let (store, _) = try makeStore(server, state: initial)
+        let edit = Task { await store.updateItem(id: other.id, ItemUpdate(title: "Saved")) }
+        await gate.waitForRequest()
+        let completion = Task { await store.complete(itemID: original.id) }
+        for _ in 0..<10_000 {
+            if store.isRefreshing { break }
+            await Task.yield()
+        }
+        XCTAssertTrue(store.isRefreshing)
+        XCTAssertFalse(server.calls.contains("GET /api/state"))
+        await gate.open()
+        _ = await edit.value
+        let accepted = await completion.value
+        XCTAssertTrue(accepted)
+        XCTAssertEqual(server.calls.last, "GET /api/state")
+        XCTAssertNotNil(store.syncError)
+        XCTAssertEqual(store.state.item(id: original.id), completed)
+        XCTAssertTrue(store.outbox.isEmpty, "only the GET failed; don't queue a duplicate completion")
+    }
+
     func testCompleteRejectedByServerRollsBack() async throws {
         let server = MockServer { _ in Respond.error(400, code: "bad_request", message: "Nope") }
         let (store, _) = try makeStore(server)

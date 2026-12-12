@@ -31,6 +31,7 @@ async fn main() -> anyhow::Result<()> {
     // Start background tasks here. Give each one `state.clone()` and `shutdown.child_token()`,
     // and wait for them to finish before closing the database below.
     let scheduler = scheduler::spawn(&state, shutdown.child_token());
+    let digest = scheduler::spawn_digest(&state, shutdown.child_token());
 
     let served = axum::serve(listener, router(state.clone()))
         .with_graceful_shutdown(shutdown.clone().cancelled_owned())
@@ -43,6 +44,11 @@ async fn main() -> anyhow::Result<()> {
         && let Err(error) = scheduler.await
     {
         tracing::error!(%error, "reminder scheduler task failed");
+    }
+    if let Some(digest) = digest
+        && let Err(error) = digest.await
+    {
+        tracing::error!(%error, "daily digest task failed");
     }
 
     state.db.close().await;
