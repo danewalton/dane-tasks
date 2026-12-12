@@ -41,6 +41,17 @@ targets:
         ENABLE_PREVIEWS: YES
     dependencies:
       - package: DaneTasksKit
+  DaneTasksUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - path: DaneTasksUITests
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.example.danetasks.dragtests
+        GENERATE_INFOPLIST_FILE: YES
+    dependencies:
+      - target: DaneTasks
 
 schemes:
   DaneTasks:
@@ -59,3 +70,11 @@ schemes:
       config: Debug
     archive:
       config: Release
+  DaneTasksDragTests:
+    build:
+      targets:
+        DaneTasks: all
+        DaneTasksUITests: [test]
+    test:
+      config: Debug
+      targets: [DaneTasksUITests]

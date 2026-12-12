@@ -98,4 +98,21 @@ final class DropPlacementTests: XCTestCase {
         XCTAssertEqual(task(3, .top, completed: true), TaskDrop(action: .insert(sectionID: "dairy", before: nil), gapIndex: 4, depth: 1))
         XCTAssertNil(task(0, .top, id: "u1"))
     }
+
+    func testLeftEdgeOfSectionBoundaryMovesToRealUnsectionedPosition() {
+        let drop = TaskDropResolver.resolve(
+            rows: tasks, draggingID: "other-task", draggingCompleted: false,
+            over: 3, zone: .bottom, indented: false
+        )
+        XCTAssertEqual(drop, TaskDrop(action: .insert(sectionID: nil, before: nil), gapIndex: 1, depth: 0))
+        XCTAssertEqual(task(3, .bottom)?.action, .insert(sectionID: "dairy", before: nil))
+    }
+
+    func testEmptyUnsectionedQueueDoesNotCountHeadingsAsTasks() {
+        let rows = Array(tasks.dropFirst(2))
+        let drop = TaskDropResolver.resolve(
+            rows: rows, draggingID: "d1", draggingCompleted: true, over: 0, zone: .top
+        )
+        XCTAssertEqual(drop, TaskDrop(action: .insert(sectionID: nil, before: nil), gapIndex: 0, depth: 0))
+    }
 }

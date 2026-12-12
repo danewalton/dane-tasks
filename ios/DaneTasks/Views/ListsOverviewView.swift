@@ -12,19 +12,23 @@ struct ListsOverviewView: View {
     @State private var deletingFolder: TaskFolder?
     @State private var renamingFolder: TaskFolder?
     @State private var renameText = ""
-    @State private var drop: OverviewDrop?
-    @State private var heights = RowHeights()
+    @State private var openedListID: String?
     /// Collapsed folder IDs, joined with commas. IDs are ULIDs, so they never contain a comma.
     @AppStorage("collapsedFolders") private var collapsedRaw = ""
 
-    private enum OverviewDrop: Equatable {
+    private enum OverviewDrop: OrganizationDrop {
         case sidebar(SidebarDrop)
         /// A task over a list name: append there, without a section.
         case taskToList(String)
 
-        var gap: (index: Int, depth: Int)? {
-            if case .sidebar(let drop) = self, let index = drop.gapIndex { return (index, drop.depth) }
+        var gapIndex: Int? {
+            if case .sidebar(let drop) = self { return drop.gapIndex }
             return nil
+        }
+
+        var depth: Int {
+            if case .sidebar(let drop) = self { return drop.depth }
+            return 0
         }
 
         var highlightedID: String? {
@@ -35,57 +39,48 @@ struct ListsOverviewView: View {
         }
     }
 
-    private enum DisplayRow: Identifiable {
-        case row(SidebarRow)
-        case gap(OverviewDrop, depth: Int)
-
-        var id: String {
-            switch self {
-            case .row(let row): row.id
-            case .gap: "drop-gap"
-            }
-        }
-    }
-
     var body: some View {
         let rows = sidebarRows
-        List {
-            Section {
-                ForEach(displayRows(rows)) { display in
-                    switch display {
-                    case .gap(let gapDrop, let depth):
-                        InsertionGap(depth: depth, label: depth > 0 ? "Drop inside the folder" : "Drop at the top level")
-                            .listRowSeparator(.hidden)
-                            .onDrop(of: [.daneOrganization], delegate: GapDropDelegate(drop: gapDrop, current: $drop, perform: perform))
-                    case .row(let row):
-                        if let index = rows.firstIndex(of: row) {
-                            rowView(row)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .contentShape(Rectangle())
-                                .recordsHeight(row.id, in: heights)
-                                .dropHighlight(drop?.highlightedID == row.id)
-                                .onDrop(of: [.daneOrganization], delegate: RowDropDelegate(
-                                    preview: { preview(rows: rows, index: index, at: $0) },
-                                    current: $drop,
-                                    perform: perform
-                                ))
-                        }
-                    }
+        OrganizationList(
+            rows: rows,
+            source: { row in
+                switch row.kind {
+                case .inbox: nil
+                case .folder: OrganizationDrag(kind: .folder, id: row.id)
+                case .list: OrganizationDrag(kind: .list, id: row.id)
                 }
-            } footer: {
-                Text("Drag a list onto a folder name to put it inside, or between rows to place it. A gap that is indented lands inside a folder. Inbox stays first.")
-            }
-        }
-        .disabled(store.isOrganizing)
-        .refreshable { await store.refresh() }
+            },
+            resolve: { preview($0, rows: rows, index: $1, at: $2, size: $3) },
+            label: { $0.depth > 0 ? "Move inside folder" : "Move to top level" },
+            perform: perform,
+            swipeActions: { row, leading in
+                guard !leading, row.kind != .inbox else { return nil }
+                let action = UIContextualAction(style: .destructive, title: "Delete") { _, _, finish in
+                    if case .folder = row.kind { deletingFolder = store.state.folder(id: row.id) }
+                    else { deletingList = store.state.list(id: row.id) }
+                    finish(true)
+                }
+                action.image = UIImage(systemName: "trash")
+                return UISwipeActionsConfiguration(actions: [action])
+            },
+            accompanyingRows: { row in
+                guard case .folder = row.kind else { return [] }
+                return store.state.lists(inFolder: row.id).map(\.id)
+            },
+            select: { row in
+                if case .folder = row.kind { toggleCollapsed(row.id) }
+                else { openedListID = row.id }
+            },
+            content: rowView
+        )
         .navigationTitle("Lists")
-        .navigationDestination(for: ListRoute.self) { route in
-            if route.id == store.state.inbox?.id {
+        .navigationDestination(item: $openedListID) { id in
+            if id == store.state.inbox?.id {
                 InboxContentView()
                     .navigationTitle("Inbox")
                     .captureButton()
             } else {
-                ListDetailView(listID: route.id)
+                ListDetailView(listID: id)
             }
         }
         .toolbar {
@@ -176,14 +171,6 @@ struct ListsOverviewView: View {
         return rows
     }
 
-    private func displayRows(_ rows: [SidebarRow]) -> [DisplayRow] {
-        var display = rows.map(DisplayRow.row)
-        if let drop, let gap = drop.gap {
-            display.insert(.gap(drop, depth: gap.depth), at: min(gap.index, display.count))
-        }
-        return display
-    }
-
     @ViewBuilder
     private func rowView(_ row: SidebarRow) -> some View {
         switch row.kind {
@@ -200,9 +187,7 @@ struct ListsOverviewView: View {
 
     private func folderRow(_ folder: TaskFolder, isExpanded: Bool) -> some View {
         let count = store.state.lists(inFolder: folder.id).count
-        return Button {
-            toggleCollapsed(folder.id)
-        } label: {
+        return HStack {
             HStack {
                 Image(systemName: "chevron.right")
                     .font(.caption.weight(.semibold))
@@ -216,21 +201,17 @@ struct ListsOverviewView: View {
                 Text("\(count)")
                     .foregroundStyle(.secondary)
             }
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .itemProvider { OrganizationDrag(kind: .folder, id: folder.id).itemProvider }
-        .accessibilityLabel("Folder \(folder.name), \(count) lists")
-        .accessibilityValue(isExpanded ? "Expanded" : "Collapsed")
-        .accessibilityHint(isExpanded ? "Hides its lists" : "Shows its lists")
-        .contextMenu { folderMenu(folder) }
-        .accessibilityActions { folderMenu(folder) }
-        .swipeActions {
-            Button(role: .destructive) {
-                deletingFolder = folder
-            } label: {
-                Label("Delete", systemImage: "trash")
+            .accessibilityLabel("Folder \(folder.name), \(count) lists")
+            .accessibilityElement(children: .combine)
+            .accessibilityAddTraits(.isButton)
+            .accessibilityAction { toggleCollapsed(folder.id) }
+            .accessibilityValue(isExpanded ? "Expanded" : "Collapsed")
+            .accessibilityHint(isExpanded ? "Hides its lists" : "Shows its lists")
+            .accessibilityActions { folderMenu(folder) }
+            Menu { folderMenu(folder) } label: {
+                Image(systemName: "ellipsis").frame(width: 32, height: 32)
             }
+            .accessibilityLabel("Actions for \(folder.name)")
         }
     }
 
@@ -249,26 +230,27 @@ struct ListsOverviewView: View {
     }
 
     private func listRow(_ list: TaskList, nested: Bool) -> some View {
-        NavigationLink(value: ListRoute(id: list.id)) {
+        HStack {
             HStack {
                 ListIcon(list: list)
-                Text(list.name)
+                Text(list.name).foregroundStyle(.primary)
                 Spacer()
                 Text("\(store.state.openCount(listID: list.id))")
                     .foregroundStyle(.secondary)
+                Image(systemName: "chevron.right")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.tertiary)
             }
             .padding(.leading, nested ? OrganizationLayout.indent : 0)
-        }
-        .modifier(ListDragSource(list: list))
-        .contextMenu { if !list.isInbox { listMenu(list) } }
-        .accessibilityActions { if !list.isInbox { listAccessibilityActions(list) } }
-        .swipeActions {
+            .accessibilityElement(children: .combine)
+            .accessibilityAddTraits(.isButton)
+            .accessibilityAction { openedListID = list.id }
+            .accessibilityActions { if !list.isInbox { listAccessibilityActions(list) } }
             if !list.isInbox {
-                Button(role: .destructive) {
-                    deletingList = list
-                } label: {
-                    Label("Delete", systemImage: "trash")
+                Menu { listMenu(list) } label: {
+                    Image(systemName: "ellipsis").frame(width: 32, height: 32)
                 }
+                .accessibilityLabel("Actions for \(list.name)")
             }
         }
     }
@@ -317,8 +299,7 @@ struct ListsOverviewView: View {
 
     // MARK: Dragging
 
-    private func preview(rows: [SidebarRow], index: Int, at location: CGPoint) -> OverviewDrop? {
-        guard let dragged = OrganizationDragSession.current else { return nil }
+    private func preview(_ dragged: OrganizationDrag, rows: [SidebarRow], index: Int, at location: CGPoint, size: CGSize) -> OverviewDrop? {
         let row = rows[index]
         switch dragged.kind {
         case .task:
@@ -329,7 +310,7 @@ struct ListsOverviewView: View {
             let item: SidebarDragItem = dragged.kind == .list ? .list(dragged.id) : .folder(dragged.id)
             let zone = DropZone.at(
                 y: location.y,
-                height: heights.height(row.id),
+                height: size.height,
                 allowsMiddle: SidebarDropResolver.acceptsInto(row, dragging: item)
             )
             let indented = location.x > OrganizationLayout.indent * 2
@@ -338,25 +319,23 @@ struct ListsOverviewView: View {
         }
     }
 
-    private func perform(_ drop: OverviewDrop, providers: [NSItemProvider]) {
-        OrganizationDrag.receive(providers, store: store) { payload in
-            switch (drop, payload.kind) {
-            case (.taskToList(let listID), .task):
-                Task { await store.move(itemID: payload.id, toList: listID, section: nil) }
-            case (.sidebar(let sidebar), .list):
-                switch sidebar.action {
-                case .intoFolder(let folderID):
-                    Task { await store.moveList(id: payload.id, toFolder: folderID) }
-                case .insert(let folderID, let before):
-                    Task { await store.moveList(id: payload.id, toFolder: folderID, before: before) }
-                }
-            case (.sidebar(let sidebar), .folder):
-                if case .insert(nil, let before) = sidebar.action {
-                    Task { await store.moveFolder(id: payload.id, before: before) }
-                }
-            default:
-                break
+    private func perform(_ payload: OrganizationDrag, _ drop: OverviewDrop) async {
+        switch (drop, payload.kind) {
+        case (.taskToList(let listID), .task):
+            await store.move(itemID: payload.id, toList: listID, section: nil)
+        case (.sidebar(let sidebar), .list):
+            switch sidebar.action {
+            case .intoFolder(let folderID):
+                await store.moveList(id: payload.id, toFolder: folderID)
+            case .insert(let folderID, let before):
+                await store.moveList(id: payload.id, toFolder: folderID, before: before)
             }
+        case (.sidebar(let sidebar), .folder):
+            if case .insert(nil, let before) = sidebar.action {
+                await store.moveFolder(id: payload.id, before: before)
+            }
+        default:
+            break
         }
     }
 
@@ -416,19 +395,6 @@ struct ListsOverviewView: View {
             get: { value.wrappedValue != nil },
             set: { if !$0 { value.wrappedValue = nil } }
         )
-    }
-}
-
-/// Inbox is pinned, so only custom lists can be dragged.
-private struct ListDragSource: ViewModifier {
-    let list: TaskList
-
-    func body(content: Content) -> some View {
-        if list.isInbox {
-            content
-        } else {
-            content.itemProvider { OrganizationDrag(kind: .list, id: list.id).itemProvider }
-        }
     }
 }
 

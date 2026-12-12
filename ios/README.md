@@ -36,12 +36,14 @@ How it works:
 
 - On launch the app shows the cached state from disk at once, then calls `GET /api/state` in the background. It refreshes again whenever the app comes to the foreground and when the network comes back.
 - Checking off and capturing change the screen at once. If the server rejects the change, it is undone and an alert explains why.
-- **Folders:** the Lists tab shows Inbox first, then folders and lists in your order. Tap a folder to open or close it (remembered on this iPhone). Use **+** for a new list or folder. Long-press a folder to move, rename, or delete it. Deleting a folder keeps its lists: they move to where the folder was, with all their sections and tasks.
-- **Dragging:** long-press and drag. There are no "Drop here" rows.
+- **Folders:** the Lists tab shows Inbox first, then folders and lists in your order. Tap a folder to open or close it (remembered on this iPhone). Use **+** for a new list or folder. Tap its **…** button to move, rename, or delete it. Deleting a folder keeps its lists: they move to where the folder was, with all their sections and tasks.
+- **Dragging:** touch and hold a task, list, or folder, then move it. The native iOS drag session handles lifting, dropping, cancellation, and scrolling near the screen edges. There are no permanent "Drop here" rows.
   - Drag **onto a name** to add to the end of it; the name lights up first. A list goes into a folder (even an empty or closed one). A task goes to the end of a section, or, from **Other Lists**, to the end of another list with no section. Folder names in Other Lists are only headings.
-  - Drag **between rows** to place it exactly. A gap opens where it will land. An indented gap means inside the folder or section; a gap lined up with the outer rows means outside it. Below the last list of a folder, move your finger right to stay inside or left to land after the folder. To take a task out of a section, drop it above the first section.
+  - Drag **between rows** to place it exactly. Rows slide aside and a gap takes the lifted row's place, rather than pushing the destination farther away. A light tap marks a new drop position. An indented gap means inside the folder or section; a gap lined up with the outer rows means outside it. Below the last list of a folder, move your finger right to stay inside or left to land after the folder. To take a task out of a section, drop it above the first section, or move left below the section's last task: the gap appears at the actual landing position above the sections.
+  - Hold near the top or bottom edge to scroll while dragging. Moving a folder carries its lists with it.
   - Lift your finger somewhere that isn't a target, or drag off the list, to cancel. Nothing is saved until you drop.
-  - Without dragging, long-press for **Move Up/Down**, **Move to Folder** (lists), and **Move To** (tasks). VoiceOver lists the same moves as actions. Today stays sorted by date and can't be reordered.
+  - The gap shows **Saving move…** until the server finishes. If saving fails, an alert explains the error and the screen shows the confirmed server state.
+  - Without dragging, tap **…** for **Move Up/Down**, **Move to Folder** (lists), and **Move To** (tasks). These buttons are accessible with VoiceOver. This keeps the long-press menu from competing with the drag gesture. Swipe actions still work. Today keeps its long-press menu, stays sorted by date, and can't be reordered.
 - **Inbox triage:** Inbox is one queue with no sections, and is the same screen in the Inbox tab and the Lists tab. Tap a task's **title** to rename it. Tap the **rest of the row** to choose a list, grouped by folder; if the list has sections, choose one or **No Section**. The task stays in Inbox until the server saves the move. If saving fails, the sheet stays open with the error, and **Cancel** leaves the task as it was. The checkbox and swipe actions still complete and delete. Other lists and Today keep the full editor.
 - Organization saves sequential `PATCH` requests, using the same negative ranks as the web app, and displays confirmed writes. Open and completed tasks are ordered independently; placeholders cannot be dragged. Other edits wait for an in-flight organization save. On partial failure an alert explains the error and the app reloads the server state; if that reload fails, refresh successfully before organizing again. Moves/reordering are not queued offline, and pending offline changes must sync first.
 - If the server can't be reached, `complete`, `snooze`, and `capture` wait in a small outbox saved to disk. They are sent in order on the next refresh. Replay stops at the first network or server error and tries again later. Entries the server rejects for good (for example `404` for a deleted item) are dropped so the queue can't get stuck.
@@ -117,7 +119,27 @@ The tests cover the `DaneTasksKit` package: JSON fixtures, API/query encoding an
 
 They also cover folders (old caches without folders, mixed order, moves into/out of/between folders, folder delete), where drops land (`DropPlacement.swift`), Inbox triage (title-only edits, moves that wait for the server, stale destinations, failed saves), and Reminders import (date and field conversion, batches, repeat imports, retry after a failure).
 
-These package tests exercise ordering logic, not native drag gestures. Before release, on a device check: dragging tasks, lists, and folders, including gaps at folder and section edges and cancelling a drag; Inbox triage; and the Reminders permission prompt and a repeat import, using a test list.
+The **DaneTasksDragTests** scheme also runs real long-press drag gestures in the iOS Simulator, checking the saved order and membership against a separate fake server. It covers Inbox ordering, folders, empty/closed sections, moving out of groups, cross-list moves, cancellation, failed saves, edge scrolling, and the non-drag actions menu. No real tasks or Reminders are used.
+
+Run the fake server on the Mac in one terminal:
+
+```sh
+node ios/tests/drag-server.cjs
+```
+
+In another terminal, regenerate the project and run the gesture tests:
+
+```sh
+cd ios
+xcodegen generate
+xcodebuild -project DaneTasks.xcodeproj -scheme DaneTasksDragTests \
+  -destination 'platform=iOS Simulator,name=iPhone 17 Pro' \
+  -parallel-testing-enabled NO test
+```
+
+Use a separate simulator for these tests: they configure its app to use `http://127.0.0.1:18092` with a test token and reset the fake server between tests. Leave simulator ad-hoc signing enabled so the app can use its test Keychain. Stop the fake server with Ctrl-C afterwards.
+
+Before release, also check touch feel and haptics on an iPhone, Inbox triage, and the Reminders permission prompt and repeat import using a test list. Simulator tests do not verify those device-only checks.
 
 In Xcode, select the **DaneTasks** scheme and press ⌘U (it runs the package tests). Or open `ios/DaneTasksKit/Package.swift` on its own and press ⌘U.
 

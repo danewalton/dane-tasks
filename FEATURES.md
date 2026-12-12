@@ -100,5 +100,5 @@ Today there is one `API_TOKEN` that can do everything. Shortcuts, bookmarks, web
 
 ## Notes
 
-- Ideas that are already done were left out: swipe to complete, delete, or snooze on iOS, and Snooze / Tomorrow 9 AM in the iOS long-press menu.
+- Ideas that are already done were left out: swipe to complete, delete, or snooze on iOS, and Snooze / Tomorrow 9 AM in the iOS task actions menu.
 - The comparisons with other apps come from their help pages and from memory. Check the details before copying a feature closely.

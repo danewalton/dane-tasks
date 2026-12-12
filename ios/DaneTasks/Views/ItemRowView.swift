@@ -9,10 +9,21 @@ struct ItemRowView: View {
     let item: TaskItem
     /// Shows the list name, for screens that mix lists (Today).
     var showsList = false
+    /// Native drag lists use a visible actions button instead of a competing
+    /// SwiftUI context-menu lift gesture.
+    var usesNativeDrag = false
     /// Inbox triage: the title edits the title, the rest of the row picks a destination.
     var triage: TriageActions?
 
     var body: some View {
+        if usesNativeDrag {
+            row
+        } else {
+            row.contextMenu { itemActions }
+        }
+    }
+
+    private var row: some View {
         HStack(alignment: .firstTextBaseline, spacing: 12) {
             Button {
                 Task { await store.setCompleted(!item.isCompleted, itemID: item.id) }
@@ -43,6 +54,14 @@ struct ItemRowView: View {
                 badges
             }
             Spacer(minLength: 0)
+            if usesNativeDrag {
+                Menu { itemActions } label: {
+                    Image(systemName: "ellipsis")
+                        .frame(width: 32, height: 32)
+                        .contentShape(Rectangle())
+                }
+                .accessibilityLabel("Actions for \(item.title)")
+            }
         }
         .contentShape(Rectangle())
         .onTapGesture {
@@ -85,34 +104,35 @@ struct ItemRowView: View {
                 .tint(.orange)
             }
         }
-        .contextMenu {
-            if !item.isPlaceholder {
-                if !showsList {
-                    Button("Move Up", systemImage: "arrow.up") { step(-1) }
-                        .disabled(stepTarget(-1) == nil)
-                    Button("Move Down", systemImage: "arrow.down") { step(1) }
-                        .disabled(stepTarget(1) == nil)
-                }
-                moveMenu
-                Button {
-                    Task { await store.snooze(itemID: item.id, .oneHour) }
-                } label: {
-                    Label("Remind in 1 Hour", systemImage: "clock")
-                }
-                Button {
-                    let request = SnoozeDates.tomorrowMorningRequest(now: Date(), calendar: .current)
-                    Task { await store.snooze(itemID: item.id, request) }
-                } label: {
-                    Label("Remind Tomorrow 9 AM", systemImage: "sunrise")
-                }
+    }
+
+    @ViewBuilder
+    private var itemActions: some View {
+        if !item.isPlaceholder {
+            if !showsList {
+                Button("Move Up", systemImage: "arrow.up") { step(-1) }
+                    .disabled(stepTarget(-1) == nil)
+                Button("Move Down", systemImage: "arrow.down") { step(1) }
+                    .disabled(stepTarget(1) == nil)
             }
-            Button(role: .destructive) {
-                Task { await store.deleteItem(id: item.id) }
+            moveMenu
+            Button {
+                Task { await store.snooze(itemID: item.id, .oneHour) }
             } label: {
-                Label("Delete", systemImage: "trash")
+                Label("Remind in 1 Hour", systemImage: "clock")
+            }
+            Button {
+                let request = SnoozeDates.tomorrowMorningRequest(now: Date(), calendar: .current)
+                Task { await store.snooze(itemID: item.id, request) }
+            } label: {
+                Label("Remind Tomorrow 9 AM", systemImage: "sunrise")
             }
         }
-        .taskDragSource(item)
+        Button(role: .destructive) {
+            Task { await store.deleteItem(id: item.id) }
+        } label: {
+            Label("Delete", systemImage: "trash")
+        }
     }
 
     @ViewBuilder

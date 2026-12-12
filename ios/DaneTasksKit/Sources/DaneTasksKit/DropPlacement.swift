@@ -24,7 +24,7 @@ public enum DropZone: Hashable, Sendable {
 
 // MARK: - Lists sidebar
 
-public struct SidebarRow: Hashable, Sendable {
+public struct SidebarRow: Hashable, Identifiable, Sendable {
     public enum Kind: Hashable, Sendable {
         case inbox
         case folder(isExpanded: Bool)
@@ -223,7 +223,8 @@ public enum TaskDropResolver {
         draggingID: String,
         draggingCompleted: Bool,
         over index: Int,
-        zone: DropZone
+        zone: DropZone,
+        indented: Bool = true
     ) -> TaskDrop? {
         guard rows.indices.contains(index) else { return nil }
         let row = rows[index]
@@ -236,6 +237,14 @@ public enum TaskDropResolver {
             return TaskDrop(action: .appendToList(row.id), gapIndex: nil, depth: 0)
         case .item(let sectionID, _):
             let candidate = zone == .top ? index : index + 1
+            if sectionID != nil, !indented,
+               zone == .bottom,
+               !(rows.indices.contains(index + 1) && rows[index + 1].item?.sectionID == sectionID) {
+                // Unsectioned tasks are always above the sections. Preview the actual
+                // landing position there rather than an impossible flat gap below a section.
+                let boundary = rows.firstIndex { if case .section = $0.kind { return true } else { return false } } ?? 0
+                return gap(rows, section: nil, at: boundary, draggingCompleted: draggingCompleted)
+            }
             return gap(rows, section: sectionID, at: candidate, draggingCompleted: draggingCompleted)
         case .section(let isCollapsed):
             switch zone {
@@ -258,7 +267,10 @@ public enum TaskDropResolver {
     /// A gap in `section`'s group near row `candidate`, moved past rows whose
     /// done state differs, because open tasks always sort before done ones.
     private static func gap(_ rows: [TaskDropRow], section: String?, at candidate: Int, draggingCompleted: Bool) -> TaskDrop {
-        let members = rows.indices.filter { rows[$0].item?.sectionID == section }
+        let members = rows.indices.filter {
+            guard let item = rows[$0].item else { return false }
+            return item.sectionID == section
+        }
         let groupEnd: Int
         if let last = members.last {
             groupEnd = last + 1

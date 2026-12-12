@@ -18,8 +18,6 @@ struct ListContentView: View {
     @State private var renameText = ""
     @State private var deletingSection: TaskSection?
     @State private var showsOtherLists = false
-    @State private var drop: TaskDrop?
-    @State private var heights = RowHeights()
     /// Collapsed section IDs, joined with commas. IDs are ULIDs, so they never contain a comma.
     @AppStorage("collapsedSections") private var collapsedRaw = ""
 
@@ -43,45 +41,32 @@ struct ListContentView: View {
         var id: String { drop.id }
     }
 
-    private enum DisplayRow: Identifiable {
-        case row(Row, index: Int)
-        case gap(TaskDrop)
-
-        var id: String {
-            switch self {
-            case .row(let row, _): row.id
-            case .gap: "drop-gap"
-            }
-        }
-    }
-
     var body: some View {
         let rows = contentRows
         let dropRows = rows.map(\.drop)
 
-        List {
-            ForEach(displayRows(rows)) { display in
-                switch display {
-                case .gap(let gapDrop):
-                    InsertionGap(depth: gapDrop.depth, label: gapLabel(gapDrop))
-                        .listRowSeparator(.hidden)
-                        .onDrop(of: [.daneOrganization], delegate: GapDropDelegate(drop: gapDrop, current: $drop, perform: perform))
-                case .row(let row, let index):
-                    rowView(row)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .contentShape(Rectangle())
-                        .recordsHeight(row.id, in: heights)
-                        .dropHighlight(drop?.highlightedID == row.id)
-                        .onDrop(of: [.daneOrganization], delegate: RowDropDelegate(
-                            preview: { preview(rows: dropRows, index: index, at: $0) },
-                            current: $drop,
-                            perform: perform
-                        ))
+        OrganizationList(
+            rows: rows,
+            source: { row in
+                guard case .item(let item) = row.content, !item.isPlaceholder else { return nil }
+                return OrganizationDrag(kind: .task, id: item.id)
+            },
+            resolve: { preview($0, rows: dropRows, index: $1, at: $2, size: $3) },
+            label: gapLabel,
+            perform: perform,
+            swipeActions: { row, leading in
+                guard case .item(let item) = row.content else { return nil }
+                return OrganizationSwipeActions.task(item, leading: leading, store: store)
+            },
+            select: { row in
+                switch row.content {
+                case .section(let section): toggleCollapsed(section.id)
+                case .otherLists: showsOtherLists.toggle()
+                default: break
                 }
-            }
-        }
-        .disabled(store.isOrganizing)
-        .refreshable { await store.refresh() }
+            },
+            content: rowView
+        )
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
                 Menu {
@@ -179,25 +164,25 @@ struct ListContentView: View {
         Row(content: .item(item), drop: TaskDropRow(id: item.id, kind: .item(sectionID: item.sectionID, isCompleted: item.isCompleted)))
     }
 
-    private func displayRows(_ rows: [Row]) -> [DisplayRow] {
-        var display = rows.enumerated().map { DisplayRow.row($1, index: $0) }
-        if let drop, let index = drop.gapIndex {
-            display.insert(.gap(drop), at: min(index, display.count))
-        }
-        return display
-    }
-
     @ViewBuilder
     private func rowView(_ row: Row) -> some View {
         switch row.content {
         case .item(let item):
-            ItemRowView(item: item)
+            ItemRowView(item: item, usesNativeDrag: true)
                 .padding(.leading, item.sectionID == nil ? 0 : OrganizationLayout.indent)
         case .section(let section):
             sectionHeader(section, count: store.state.items(inList: listID, section: section.id).count)
         case .otherLists:
-            DisclosureGroup("Other Lists", isExpanded: $showsOtherLists) {}
-                .accessibilityHint("Shows other lists you can drag tasks onto")
+            HStack {
+                Text("Other Lists")
+                Spacer()
+                Image(systemName: "chevron.right")
+                    .rotationEffect(.degrees(showsOtherLists ? 90 : 0))
+            }
+            .accessibilityElement(children: .combine)
+            .accessibilityAddTraits(.isButton)
+            .accessibilityAction { showsOtherLists.toggle() }
+            .accessibilityHint("Shows other lists you can drag tasks onto")
         case .folder(let folder):
             Label(folder.name, systemImage: "folder")
                 .font(.subheadline.weight(.semibold))
@@ -215,25 +200,26 @@ struct ListContentView: View {
 
     // MARK: Dragging
 
-    private func preview(rows: [TaskDropRow], index: Int, at location: CGPoint) -> TaskDrop? {
-        guard let dragged = OrganizationDragSession.current, dragged.kind == .task,
+    private func preview(_ dragged: OrganizationDrag, rows: [TaskDropRow], index: Int, at location: CGPoint, size: CGSize) -> TaskDrop? {
+        guard dragged.kind == .task,
               let item = store.state.item(id: dragged.id) else { return nil }
         let row = rows[index]
-        let zone = DropZone.at(y: location.y, height: heights.height(row.id), allowsMiddle: TaskDropResolver.acceptsInto(row))
-        return TaskDropResolver.resolve(rows: rows, draggingID: item.id, draggingCompleted: item.isCompleted, over: index, zone: zone)
+        let zone = DropZone.at(y: location.y, height: size.height, allowsMiddle: TaskDropResolver.acceptsInto(row))
+        return TaskDropResolver.resolve(
+            rows: rows, draggingID: item.id, draggingCompleted: item.isCompleted, over: index, zone: zone,
+            indented: location.x > OrganizationLayout.indent * 2
+        )
     }
 
-    private func perform(_ drop: TaskDrop, providers: [NSItemProvider]) {
-        OrganizationDrag.receive(providers, store: store) { payload in
-            guard payload.kind == .task else { return }
-            switch drop.action {
-            case .insert(let sectionID, let before):
-                Task { await store.move(itemID: payload.id, toList: listID, section: sectionID, before: before) }
-            case .appendToSection(let sectionID):
-                Task { await store.move(itemID: payload.id, toList: listID, section: sectionID) }
-            case .appendToList(let otherListID):
-                Task { await store.move(itemID: payload.id, toList: otherListID, section: nil) }
-            }
+    private func perform(_ payload: OrganizationDrag, _ drop: TaskDrop) async {
+        guard payload.kind == .task else { return }
+        switch drop.action {
+        case .insert(let sectionID, let before):
+            await store.move(itemID: payload.id, toList: listID, section: sectionID, before: before)
+        case .appendToSection(let sectionID):
+            await store.move(itemID: payload.id, toList: listID, section: sectionID)
+        case .appendToList(let otherListID):
+            await store.move(itemID: payload.id, toList: otherListID, section: nil)
         }
     }
 
@@ -245,25 +231,24 @@ struct ListContentView: View {
     }
 
     private func sectionHeader(_ section: TaskSection, count: Int) -> some View {
-        Button {
-            toggleCollapsed(section.id)
-        } label: {
-            HStack {
-                Image(systemName: "chevron.right")
-                    .font(.caption.weight(.semibold))
-                    .rotationEffect(.degrees(isCollapsed(section.id) ? 0 : 90))
-                Text(section.name)
-                    .font(.headline)
-                    .foregroundStyle(.primary)
-                Spacer()
-                if count > 0 {
-                    Text("\(count)")
-                        .foregroundStyle(.secondary)
-                }
+        HStack {
+            Image(systemName: "chevron.right")
+                .font(.caption.weight(.semibold))
+                .rotationEffect(.degrees(isCollapsed(section.id) ? 0 : 90))
+            Text(section.name)
+                .font(.headline)
+                .foregroundStyle(.primary)
+            Spacer()
+            if count > 0 {
+                Text("\(count)")
+                    .foregroundStyle(.secondary)
             }
-            .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isButton)
+        .accessibilityAction { toggleCollapsed(section.id) }
+        .accessibilityValue(isCollapsed(section.id) ? "Collapsed" : "Expanded")
         .textCase(nil)
         .contextMenu {
             Button {
