@@ -41,6 +41,8 @@ struct QuickCaptureSheet: View {
                 }
                 .padding(.horizontal, 20)
                 .padding(.vertical, 16)
+                .animation(reduceMotion ? nil : .snappy(duration: 0.3), value: outcome)
+                .animation(reduceMotion ? nil : .snappy(duration: 0.3), value: trimmed.isEmpty)
             }
             .scrollDismissesKeyboard(.interactively)
             .background(Color(.systemGroupedBackground))
@@ -60,8 +62,6 @@ struct QuickCaptureSheet: View {
                     }
                 }
             }
-            .animation(reduceMotion ? nil : .snappy(duration: 0.3), value: outcome)
-            .animation(reduceMotion ? nil : .snappy(duration: 0.3), value: trimmed.isEmpty)
             .task {
                 try? await Task.sleep(for: .milliseconds(150))
                 isFocused = true

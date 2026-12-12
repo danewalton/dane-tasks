@@ -8,6 +8,7 @@ import SwiftUI
 struct ItemRowView: View {
     @Environment(TaskStore.self) private var store
     @Environment(AppRouter.self) private var router
+    @Environment(\.rowReferenceDate) private var referenceDate
 
     let item: TaskItem
     /// Shows the list name, for screens that mix lists (Today).
@@ -246,12 +247,9 @@ struct ItemRowView: View {
     @ViewBuilder
     private var metadata: some View {
         if hasChips {
-            if item.dueAt != nil {
-                // A minute clock, so "due" turns red without the screen redrawing.
-                TimelineView(.everyMinute) { context in chips(now: context.date) }
-            } else {
-                chips(now: Date())
-            }
+            // No TimelineView here: inside a UIKit self-sizing cell it kept
+            // invalidating the cell and pinned the main thread.
+            chips(now: referenceDate ?? Date())
         }
     }
 
@@ -393,6 +391,20 @@ struct ListChip: View {
 struct TriageActions {
     var editTitle: (TaskItem) -> Void
     var chooseDestination: (TaskItem) -> Void
+}
+
+private struct RowReferenceDateKey: EnvironmentKey {
+    static let defaultValue: Date? = nil
+}
+
+extension EnvironmentValues {
+    /// The "now" rows use to decide whether a due date is overdue. A screen that
+    /// ticks (Today) sets it so rows follow its clock; otherwise rows use the
+    /// time they were last drawn.
+    var rowReferenceDate: Date? {
+        get { self[RowReferenceDateKey.self] }
+        set { self[RowReferenceDateKey.self] = newValue }
+    }
 }
 
 #Preview {

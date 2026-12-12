@@ -76,6 +76,7 @@ struct TodayView: View {
             }
         }
         .listStyle(.insetGrouped)
+        .environment(\.rowReferenceDate, now)
         .animation(reduceMotion ? nil : .snappy(duration: 0.3), value: ids)
     }
 

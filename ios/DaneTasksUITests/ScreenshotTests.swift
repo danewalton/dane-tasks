@@ -82,6 +82,53 @@ final class ScreenshotTests: XCTestCase {
         shoot("search")
     }
 
+    func testSheetScreens() async throws {
+        app.tabBars.buttons["Settings"].tap()
+        pause()
+        app.swipeUp()
+        pause()
+        shoot("settings-bottom")
+
+        app.tabBars.buttons["Today"].tap()
+        pause()
+
+        let capture = app.buttons["Quick Capture"]
+        if capture.waitForExistence(timeout: 3) {
+            capture.tap()
+            pause()
+            shoot("capture-empty")
+            app.typeText("Buy milk tomorrow at 5pm")
+            pause()
+            shoot("capture-typed")
+            app.buttons["Add"].tap()
+            Thread.sleep(forTimeInterval: 1.5)
+            shoot("capture-result")
+            app.buttons["Done"].tap()
+            pause()
+        }
+
+        let row = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Reply to Priya'")).firstMatch
+        if row.waitForExistence(timeout: 3) {
+            row.tap()
+            pause()
+            shoot("editor")
+            let tomorrow = app.buttons["Due Tomorrow"]
+            if tomorrow.exists {
+                tomorrow.tap()
+                pause()
+                shoot("editor-edited")
+            }
+            app.buttons["Cancel"].tap()
+            pause()
+            shoot("editor-discard")
+            if app.buttons["Keep Editing"].exists { app.buttons["Keep Editing"].tap() }
+            pause()
+            app.swipeUp()
+            pause()
+            shoot("editor-bottom")
+        }
+    }
+
     private func pause() {
         Thread.sleep(forTimeInterval: 0.7)
     }
