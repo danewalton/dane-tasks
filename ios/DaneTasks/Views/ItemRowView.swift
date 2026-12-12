@@ -1,10 +1,14 @@
 import DaneTasksKit
 import SwiftUI
 
-/// One item: checkbox, title, badges, swipe actions, and a Move menu.
+/// One item: checkbox, title, notes, date / priority / list chips, swipe actions,
+/// and a Move menu. Rows inside a native collection list (`usesNativeDrag`) get
+/// their swipe actions and press highlight from UIKit; the SwiftUI ones here
+/// serve Today and Search.
 struct ItemRowView: View {
     @Environment(TaskStore.self) private var store
     @Environment(AppRouter.self) private var router
+    @Environment(\.rowReferenceDate) private var referenceDate
 
     let item: TaskItem
     /// Shows the list name, for screens that mix lists (Today).
@@ -14,6 +18,13 @@ struct ItemRowView: View {
     var usesNativeDrag = false
     /// Inbox triage: the title edits the title, the rest of the row picks a destination.
     var triage: TriageActions?
+
+    /// The checkbox shows as done during the short wait before the item is really completed.
+    @State private var isPendingCompletion = false
+    @State private var completionTask: Task<Void, Never>?
+
+    private var isChecked: Bool { item.isCompleted || isPendingCompletion }
+    private var priority: Priority { Priority(rawValue: item.priority) ?? .none }
 
     var body: some View {
         if usesNativeDrag {
@@ -25,63 +36,26 @@ struct ItemRowView: View {
 
     private var row: some View {
         HStack(alignment: .firstTextBaseline, spacing: 12) {
-            Button {
-                Task { await store.setCompleted(!item.isCompleted, itemID: item.id) }
-            } label: {
-                Image(systemName: item.isCompleted ? "checkmark.circle.fill" : "circle")
-                    .font(.title3)
-                    .foregroundStyle(item.isCompleted ? Color.accentColor : Color.secondary)
-            }
-            .buttonStyle(.borderless)
+            TaskCheckbox(
+                isChecked: isChecked,
+                priority: priority,
+                tint: store.state.list(id: item.listID)?.tint ?? .accentColor,
+                action: toggleCompletion
+            )
             .disabled(item.isPlaceholder)
-            .accessibilityLabel(item.isCompleted ? "Mark as not done" : "Mark as done")
 
-            VStack(alignment: .leading, spacing: 4) {
-                HStack(spacing: 4) {
-                    if let priority = Priority(rawValue: item.priority), priority != .none {
-                        Text(priority.marker)
-                            .fontWeight(.bold)
-                            .foregroundStyle(.orange)
-                    }
-                    titleText
-                }
-                if !item.notes.isEmpty {
-                    Text(item.notes)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                }
-                badges
-            }
-            Spacer(minLength: 0)
+            details
+
             if usesNativeDrag {
-                Menu { itemActions } label: {
-                    Image(systemName: "ellipsis")
-                        .frame(width: 32, height: 32)
-                        .contentShape(Rectangle())
-                }
-                .accessibilityLabel("Actions for \(item.title)")
+                actionsMenu
             }
         }
-        .contentShape(Rectangle())
-        .onTapGesture {
-            guard !item.isPlaceholder || triage == nil else { return }
-            if let triage {
-                triage.chooseDestination(item)
-            } else {
-                router.editingItem = ItemRoute(id: item.id)
-            }
-        }
-        .accessibilityAction(named: triage == nil ? "Edit" : "Move to a List") {
-            if let triage {
-                triage.chooseDestination(item)
-            } else {
-                router.editingItem = ItemRoute(id: item.id)
-            }
-        }
+        .modifier(NativeRowTap(isEnabled: usesNativeDrag, action: activate))
+        .accessibilityAction(named: triage == nil ? "Edit" : "Move to a List", activate)
         .swipeActions(edge: .leading, allowsFullSwipe: true) {
             if !item.isPlaceholder {
                 Button {
+                    Haptics.tap()
                     Task { await store.setCompleted(!item.isCompleted, itemID: item.id) }
                 } label: {
                     Label(item.isCompleted ? "Not Done" : "Done", systemImage: item.isCompleted ? "arrow.uturn.backward" : "checkmark")
@@ -91,12 +65,14 @@ struct ItemRowView: View {
         }
         .swipeActions(edge: .trailing) {
             Button(role: .destructive) {
+                Haptics.tap()
                 Task { await store.deleteItem(id: item.id) }
             } label: {
                 Label("Delete", systemImage: "trash")
             }
             if !item.isPlaceholder && !item.isCompleted {
                 Button {
+                    Haptics.tap()
                     Task { await store.snooze(itemID: item.id, .oneHour) }
                 } label: {
                     Label("1 Hour", systemImage: "clock")
@@ -106,9 +82,109 @@ struct ItemRowView: View {
         }
     }
 
+    // MARK: - Content
+
+    /// Title, notes, and chips. Outside native lists this is a button with press feedback.
+    @ViewBuilder
+    private var details: some View {
+        if usesNativeDrag {
+            detailsStack
+        } else {
+            Button(action: activate) {
+                detailsStack
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(RowPressStyle())
+        }
+    }
+
+    private var detailsStack: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            titleText
+            if !item.notes.isEmpty {
+                Text(item.notes)
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+            metadata
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .combine)
+    }
+
+    @ViewBuilder
+    private var titleText: some View {
+        let text = StrikethroughTitle(text: item.title, isStruck: isChecked)
+            .font(.body)
+            .multilineTextAlignment(.leading)
+        if let triage, !item.isPlaceholder {
+            text
+                .onTapGesture { triage.editTitle(item) }
+                .accessibilityAddTraits(.isButton)
+                .accessibilityHint("Edits the title")
+        } else {
+            text
+        }
+    }
+
+    private var actionsMenu: some View {
+        Menu { itemActions } label: {
+            Image(systemName: "ellipsis")
+                .font(.body.weight(.semibold))
+                .foregroundStyle(Color.secondary)
+                .frame(width: 40, height: 40)
+                .contentShape(Rectangle())
+        }
+        // A 40 pt tap area that lays out like one line of text.
+        .padding(.vertical, -9)
+        .padding(.trailing, -8)
+        .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + 6 }
+        .accessibilityLabel("Actions for \(item.title)")
+    }
+
+    // MARK: - Actions
+
+    private func activate() {
+        guard !item.isPlaceholder || triage == nil else { return }
+        if let triage {
+            triage.chooseDestination(item)
+        } else {
+            router.editingItem = ItemRoute(id: item.id)
+        }
+    }
+
+    /// Checking waits about half a second so the animation can play and a second
+    /// tap can still cancel. Unchecking is immediate.
+    private func toggleCompletion() {
+        let store = store
+        let itemID = item.id
+        if isPendingCompletion {
+            completionTask?.cancel()
+            completionTask = nil
+            isPendingCompletion = false
+            return
+        }
+        if item.isCompleted {
+            Task { await store.setCompleted(false, itemID: itemID) }
+            return
+        }
+        isPendingCompletion = true
+        completionTask = Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(450))
+            guard !Task.isCancelled else { return }
+            await store.setCompleted(true, itemID: itemID)
+            isPendingCompletion = false
+            completionTask = nil
+        }
+    }
+
     @ViewBuilder
     private var itemActions: some View {
         if !item.isPlaceholder {
+            Button("Edit Details", systemImage: "square.and.pencil") {
+                router.editingItem = ItemRoute(id: item.id)
+            }
             if !showsList {
                 Button("Move Up", systemImage: "arrow.up") { step(-1) }
                     .disabled(stepTarget(-1) == nil)
@@ -135,21 +211,6 @@ struct ItemRowView: View {
         }
     }
 
-    @ViewBuilder
-    private var titleText: some View {
-        let text = Text(item.title)
-            .strikethrough(item.isCompleted)
-            .foregroundStyle(item.isCompleted ? Color.secondary : Color.primary)
-        if let triage, !item.isPlaceholder {
-            text
-                .onTapGesture { triage.editTitle(item) }
-                .accessibilityAddTraits(.isButton)
-                .accessibilityHint("Edits the title")
-        } else {
-            text
-        }
-    }
-
     private func stepTarget(_ direction: Int) -> TaskItem? {
         let group = store.state.items(inList: item.listID, section: item.sectionID, includeCompleted: true)
             .filter { $0.isCompleted == item.isCompleted && !$0.isPlaceholder }
@@ -173,30 +234,52 @@ struct ItemRowView: View {
         Task { await store.move(itemID: item.id, toList: item.listID, section: item.sectionID, before: before) }
     }
 
+    // MARK: - Chips
+
+    private var chipList: TaskList? {
+        showsList ? store.state.list(id: item.listID) : nil
+    }
+
+    private var hasChips: Bool {
+        item.isPlaceholder || item.dueAt != nil || item.remindAt != nil || priority != .none || chipList != nil
+    }
+
     @ViewBuilder
-    private var badges: some View {
-        let now = Date()
-        let list = store.state.list(id: item.listID)
-        let showsListName = showsList && list != nil
-        if item.isPlaceholder || item.dueAt != nil || item.remindAt != nil || showsListName {
-            HStack(spacing: 10) {
-                if item.isPlaceholder {
-                    Label("Waiting to sync", systemImage: "icloud.and.arrow.up")
-                }
-                if let dueAt = item.dueAt {
-                    Label(BadgeText.string(for: dueAt, now: now), systemImage: "calendar")
-                        .foregroundStyle(item.isOverdue(now: now) ? Color.red : Color.secondary)
-                }
-                if let remindAt = item.remindAt {
-                    Label(BadgeText.string(for: remindAt, now: now), systemImage: "bell")
-                }
-                if showsListName, let list {
-                    Label(list.name, systemImage: "list.bullet")
-                }
+    private var metadata: some View {
+        if hasChips {
+            // No TimelineView here: inside a UIKit self-sizing cell it kept
+            // invalidating the cell and pinned the main thread.
+            chips(now: referenceDate ?? Date())
+        }
+    }
+
+    private func chips(now: Date) -> some View {
+        let isOverdue = item.isOverdue(now: now)
+        return ChipFlowLayout(spacing: 10, lineSpacing: 2) {
+            if item.isPlaceholder {
+                MetaLabel(text: "Waiting to sync", systemImage: "icloud.and.arrow.up")
             }
-            .font(.caption)
-            .foregroundStyle(.secondary)
-            .labelStyle(.titleAndIcon)
+            if let dueAt = item.dueAt {
+                MetaLabel(
+                    text: BadgeText.string(for: dueAt, now: now),
+                    color: isOverdue ? .red : .secondary
+                )
+                .accessibilityLabel("\(isOverdue ? "Overdue, due" : "Due") \(BadgeText.string(for: dueAt, now: now))")
+            }
+            if let remindAt = item.remindAt, remindAt != item.dueAt {
+                MetaLabel(text: BadgeText.string(for: remindAt, now: now), systemImage: "bell.fill")
+                    .accessibilityLabel("Reminder \(BadgeText.string(for: remindAt, now: now))")
+            }
+            if priority != .none {
+                Text(priority.marker)
+                    .font(.caption.weight(.bold))
+                    .foregroundStyle(priority.tint ?? .secondary)
+                    .fixedSize()
+                    .accessibilityLabel(priority.spokenLabel)
+            }
+            if let list = chipList {
+                ListChip(list: list)
+            }
         }
     }
 
@@ -237,10 +320,91 @@ struct ItemRowView: View {
     }
 }
 
+/// Makes the whole row tappable inside native collection lists, where the
+/// details are not their own button.
+private struct NativeRowTap: ViewModifier {
+    let isEnabled: Bool
+    let action: () -> Void
+
+    func body(content: Content) -> some View {
+        if isEnabled {
+            content
+                .contentShape(Rectangle())
+                .onTapGesture(perform: action)
+        } else {
+            content
+        }
+    }
+}
+
+/// Dims the row text while pressed, like a native list row.
+private struct RowPressStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .opacity(configuration.isPressed ? 0.5 : 1)
+            .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
+    }
+}
+
+/// A caption with an optional small icon, used for due dates and reminders under a title.
+struct MetaLabel: View {
+    let text: String
+    var systemImage: String?
+    var color: Color = .secondary
+
+    var body: some View {
+        HStack(spacing: 3) {
+            if let systemImage {
+                Image(systemName: systemImage)
+                    .font(.caption2)
+            }
+            Text(text)
+                .font(.caption)
+                .lineLimit(1)
+        }
+        .foregroundStyle(color)
+    }
+}
+
+/// A list's color and name in a small capsule, for rows that mix lists.
+struct ListChip: View {
+    let list: TaskList
+
+    var body: some View {
+        HStack(spacing: 4) {
+            ListIcon(list: list, size: 14)
+            Text(list.name)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+        }
+        .padding(.vertical, 2)
+        .padding(.leading, 3)
+        .padding(.trailing, 8)
+        .background(Capsule().fill(Color(.tertiarySystemFill)))
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("List \(list.name)")
+    }
+}
+
 /// What tapping a row does on the Inbox triage screen.
 struct TriageActions {
     var editTitle: (TaskItem) -> Void
     var chooseDestination: (TaskItem) -> Void
+}
+
+private struct RowReferenceDateKey: EnvironmentKey {
+    static let defaultValue: Date? = nil
+}
+
+extension EnvironmentValues {
+    /// The "now" rows use to decide whether a due date is overdue. A screen that
+    /// ticks (Today) sets it so rows follow its clock; otherwise rows use the
+    /// time they were last drawn.
+    var rowReferenceDate: Date? {
+        get { self[RowReferenceDateKey.self] }
+        set { self[RowReferenceDateKey.self] = newValue }
+    }
 }
 
 #Preview {

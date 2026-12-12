@@ -1,38 +1,267 @@
 import DaneTasksKit
 import SwiftUI
 
-/// Overdue items, then items due or reminding today, in time order.
+/// Overdue items, then what is due today grouped by time of day.
 struct TodayView: View {
     @Environment(TaskStore.self) private var store
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    @State private var pendingReschedule: PendingReschedule?
 
     var body: some View {
         // Re-evaluate every minute so items move to Overdue as time passes.
         TimelineView(.everyMinute) { context in
-            let items = store.state.todayItems(now: context.date, calendar: .current)
-            let overdue = items.filter { $0.isOverdue(now: context.date) }
-            let today = items.filter { !$0.isOverdue(now: context.date) }
-
-            List {
-                if !overdue.isEmpty {
-                    Section("Overdue") {
-                        ForEach(overdue) { ItemRowView(item: $0, showsList: true) }
-                    }
-                }
-                if !today.isEmpty {
-                    Section("Today") {
-                        ForEach(today) { ItemRowView(item: $0, showsList: true) }
-                    }
-                }
-            }
-            .overlay {
-                if items.isEmpty {
-                    ContentUnavailableView("Nothing for Today", systemImage: "sun.max")
-                }
-            }
+            content(now: context.date)
         }
         .refreshable { await store.refresh() }
         .navigationTitle("Today")
         .captureButton()
+        .confirmationDialog(
+            pendingReschedule?.title ?? "",
+            isPresented: Binding(
+                get: { pendingReschedule != nil },
+                set: { if !$0 { pendingReschedule = nil } }
+            ),
+            titleVisibility: .visible,
+            presenting: pendingReschedule
+        ) { pending in
+            Button("Reschedule") { reschedule(pending, now: Date()) }
+            Button("Cancel", role: .cancel) {}
+        }
+    }
+
+    private func content(now: Date) -> some View {
+        let calendar = Calendar.current
+        let items = store.state.todayItems(now: now, calendar: calendar)
+        let overdue = items.filter { $0.isOverdue(now: now) }
+        let groups = TodayGroup.groups(for: items.filter { !$0.isOverdue(now: now) }, now: now, calendar: calendar)
+        let ids = overdue.map(\.id) + groups.flatMap { $0.items.map(\.id) }
+
+        return List {
+            Section {
+                TodayHeader(date: now, taskCount: items.count, overdueCount: overdue.count)
+                    .listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden)
+                    .listRowInsets(EdgeInsets(top: 0, leading: 4, bottom: 4, trailing: 4))
+            }
+
+            if items.isEmpty {
+                Section {
+                    AllCaughtUp()
+                        .listRowBackground(Color.clear)
+                        .listRowSeparator(.hidden)
+                }
+            }
+
+            if !overdue.isEmpty {
+                Section {
+                    ForEach(overdue) { ItemRowView(item: $0, showsList: true) }
+                } header: {
+                    OverdueHeader(count: overdue.count) { choice in
+                        pendingReschedule = PendingReschedule(choice: choice, items: overdue)
+                    }
+                }
+            }
+
+            ForEach(groups) { group in
+                Section {
+                    ForEach(group.items) { ItemRowView(item: $0, showsList: true) }
+                } header: {
+                    Label(group.part.title, systemImage: group.part.symbol)
+                        .font(.headline)
+                        .foregroundStyle(.primary)
+                        .textCase(nil)
+                        .accessibilityAddTraits(.isHeader)
+                }
+            }
+        }
+        .listStyle(.insetGrouped)
+        .environment(\.rowReferenceDate, now)
+        .animation(reduceMotion ? nil : .snappy(duration: 0.3), value: ids)
+    }
+
+    private func reschedule(_ pending: PendingReschedule, now: Date) {
+        let store = store
+        let calendar = Calendar.current
+        Task {
+            for item in pending.items {
+                guard let due = item.dueAt else { continue }
+                let target = pending.choice.date(from: due, now: now, calendar: calendar)
+                var update = ItemUpdate(dueAt: .set(target))
+                // A reminder still in the past would keep the item on Today.
+                if let remindAt = item.remindAt, remindAt < target { update.remindAt = .set(target) }
+                await store.updateItem(id: item.id, update)
+            }
+            Haptics.success()
+        }
+    }
+}
+
+// MARK: - Grouping
+
+private enum DayPart: Int, CaseIterable {
+    case morning, afternoon, evening, anytime
+
+    var title: String {
+        switch self {
+        case .morning: "Morning"
+        case .afternoon: "Afternoon"
+        case .evening: "Evening"
+        case .anytime: "Anytime"
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .morning: "sunrise.fill"
+        case .afternoon: "sun.max.fill"
+        case .evening: "moon.stars.fill"
+        case .anytime: "calendar"
+        }
+    }
+
+    /// A midnight time means the item has a day but no time.
+    init(date: Date, calendar: Calendar) {
+        let parts = calendar.dateComponents([.hour, .minute], from: date)
+        let hour = parts.hour ?? 0
+        if hour == 0 && (parts.minute ?? 0) == 0 {
+            self = .anytime
+        } else if hour < 12 {
+            self = .morning
+        } else if hour < 18 {
+            self = .afternoon
+        } else {
+            self = .evening
+        }
+    }
+}
+
+private struct TodayGroup: Identifiable {
+    let part: DayPart
+    let items: [TaskItem]
+    var id: Int { part.rawValue }
+
+    /// Splits today's items by time of day. `items` is already in time order.
+    static func groups(for items: [TaskItem], now: Date, calendar: Calendar) -> [TodayGroup] {
+        let startOfTomorrow = SnoozeDates.tomorrowMorning(after: now, calendar: calendar, hour: 0)
+        var byPart: [DayPart: [TaskItem]] = [:]
+        for item in items {
+            let date = item.todayDate(before: startOfTomorrow) ?? now
+            byPart[DayPart(date: date, calendar: calendar), default: []].append(item)
+        }
+        return DayPart.allCases.compactMap { part in
+            byPart[part].map { TodayGroup(part: part, items: $0) }
+        }
+    }
+}
+
+// MARK: - Reschedule
+
+private struct PendingReschedule: Identifiable {
+    let choice: QuickDate
+    let items: [TaskItem]
+    var id: String { choice.id }
+
+    var title: String {
+        let noun = items.count == 1 ? "task" : "tasks"
+        return "Move \(items.count) overdue \(noun) to \(choice.rawValue.lowercased())?"
+    }
+}
+
+// MARK: - Pieces
+
+private struct TodayHeader: View {
+    let date: Date
+    let taskCount: Int
+    let overdueCount: Int
+
+    private var summary: String {
+        guard taskCount > 0 else { return "Nothing due" }
+        var text = taskCount == 1 ? "1 task" : "\(taskCount) tasks"
+        if overdueCount > 0 { text += " · \(overdueCount) overdue" }
+        return text
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(date.formatted(.dateTime.weekday(.wide).month(.wide).day()))
+                .font(.title3.weight(.semibold))
+            Text(summary)
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isHeader)
+    }
+}
+
+private struct OverdueHeader: View {
+    let count: Int
+    let onReschedule: (QuickDate) -> Void
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack {
+                title
+                Spacer()
+                rescheduleMenu
+            }
+            VStack(alignment: .leading, spacing: 4) {
+                title
+                rescheduleMenu
+            }
+        }
+        .textCase(nil)
+    }
+
+    private var title: some View {
+        Label("Overdue", systemImage: "exclamationmark.circle.fill")
+            .font(.headline)
+            .foregroundStyle(.red)
+            .accessibilityAddTraits(.isHeader)
+    }
+
+    private var rescheduleMenu: some View {
+        Menu {
+            ForEach(QuickDate.allCases) { choice in
+                Button(choice.rawValue) {
+                    Haptics.selectionChanged()
+                    onReschedule(choice)
+                }
+            }
+        } label: {
+            Text("Reschedule")
+                .font(.subheadline)
+        }
+        .accessibilityLabel("Reschedule \(count) overdue tasks")
+    }
+}
+
+private struct AllCaughtUp: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var bounce = 0
+
+    var body: some View {
+        VStack(spacing: 10) {
+            Image(systemName: "checkmark.circle.fill")
+                .font(.system(size: 56))
+                .foregroundStyle(.green)
+                .symbolEffect(.bounce, options: .nonRepeating, value: reduceMotion ? 0 : bounce)
+            Text("You're all caught up")
+                .font(.title3.weight(.semibold))
+            Text("Nothing is due today. Tap + to add a task.")
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 40)
+        .accessibilityElement(children: .combine)
+        .task {
+            try? await Task.sleep(for: .milliseconds(250))
+            bounce += 1
+        }
     }
 }
 
