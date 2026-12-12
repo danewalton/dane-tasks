@@ -28,7 +28,7 @@ struct ListContentView: View {
 
     private enum Content {
         case item(TaskItem)
-        case section(TaskSection)
+        case section(TaskSection, hasSeparator: Bool)
         case otherLists
         case folder(TaskFolder)
         case otherList(TaskList)
@@ -63,11 +63,11 @@ struct ListContentView: View {
                 return false
             },
             springLoad: { row in
-                if case .section(let section) = row.content { toggleCollapsed(section.id) }
+                if case .section(let section, _) = row.content { toggleCollapsed(section.id) }
             },
             select: { row in
                 switch row.content {
-                case .section(let section): toggleCollapsed(section.id)
+                case .section(let section, _): toggleCollapsed(section.id)
                 case .otherLists: showsOtherLists.toggle()
                 default: break
                 }
@@ -138,7 +138,10 @@ struct ListContentView: View {
         var rows: [Row] = store.state.items(inList: listID, section: nil, includeCompleted: showsCompleted).map(itemRow)
         for section in store.state.sections(inList: listID) {
             let collapsed = isCollapsed(section.id)
-            rows.append(Row(content: .section(section), drop: TaskDropRow(id: section.id, kind: .section(isCollapsed: collapsed))))
+            rows.append(Row(
+                content: .section(section, hasSeparator: !rows.isEmpty),
+                drop: TaskDropRow(id: section.id, kind: .section(isCollapsed: collapsed))
+            ))
             if !collapsed {
                 rows += store.state.items(inList: listID, section: section.id, includeCompleted: showsCompleted).map(itemRow)
             }
@@ -172,8 +175,8 @@ struct ListContentView: View {
         case .item(let item):
             ItemRowView(item: item, usesNativeDrag: true)
                 .padding(.leading, item.sectionID == nil ? 0 : OrganizationLayout.indent)
-        case .section(let section):
-            sectionHeader(section, count: store.state.items(inList: listID, section: section.id).count)
+        case .section(let section, let hasSeparator):
+            sectionHeader(section, count: store.state.items(inList: listID, section: section.id).count, hasSeparator: hasSeparator)
         case .otherLists:
             HStack(spacing: 10) {
                 Image(systemName: "chevron.right")
@@ -233,20 +236,26 @@ struct ListContentView: View {
         return "Drop outside sections"
     }
 
-    private func sectionHeader(_ section: TaskSection, count: Int) -> some View {
-        HStack {
-            Image(systemName: "chevron.right")
-                .font(.caption.weight(.semibold))
-                .rotationEffect(.degrees(isCollapsed(section.id) ? 0 : 90))
-            Text(section.name)
-                .font(.headline)
-                .foregroundStyle(.primary)
-            Spacer()
-            if count > 0 {
-                Text("\(count)")
-                    .foregroundStyle(.secondary)
+    private func sectionHeader(_ section: TaskSection, count: Int, hasSeparator: Bool) -> some View {
+        VStack(spacing: hasSeparator ? 10 : 0) {
+            if hasSeparator {
+                Divider()
+            }
+            HStack {
+                Image(systemName: "chevron.right")
+                    .font(.caption.weight(.semibold))
+                    .rotationEffect(.degrees(isCollapsed(section.id) ? 0 : 90))
+                Text(section.name)
+                    .font(.headline)
+                    .foregroundStyle(.primary)
+                Spacer()
+                if count > 0 {
+                    Text("\(count)")
+                        .foregroundStyle(.secondary)
+                }
             }
         }
+        .padding(.top, hasSeparator ? 8 : 0)
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(.isButton)

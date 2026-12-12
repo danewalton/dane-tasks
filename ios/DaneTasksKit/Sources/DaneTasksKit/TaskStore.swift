@@ -70,6 +70,7 @@ public final class TaskStore {
     private let cache: LocalCache?
     private let now: @Sendable () -> Date
     private let badgeUpdater: BadgeUpdater?
+    private let publishWidgetState: ((AppState, Date?) throws -> Void)?
     @ObservationIgnored private var isReplaying = false
     /// Bumped on every local change, so `refresh` can tell when a snapshot is stale.
     @ObservationIgnored private var revision = 0
@@ -90,12 +91,14 @@ public final class TaskStore {
         cache: LocalCache?,
         initialState: AppState? = nil,
         now: @escaping @Sendable () -> Date = { Date() },
-        badgeUpdater: BadgeUpdater? = nil
+        badgeUpdater: BadgeUpdater? = nil,
+        publishWidgetState: ((AppState, Date?) throws -> Void)? = nil
     ) {
         self.api = api
         self.cache = cache
         self.now = now
         self.badgeUpdater = badgeUpdater
+        self.publishWidgetState = publishWidgetState
         state = initialState ?? cache?.loadState() ?? .empty
         outbox = cache?.loadOutbox() ?? []
     }
@@ -107,6 +110,12 @@ public final class TaskStore {
     }
 
     public var currentDate: Date { now() }
+
+    /// An in-flight fetch must not publish the previous server's snapshot.
+    public func connectionDidChange() {
+        revision &+= 1
+        lastSyncAt = nil
+    }
 
     /// Background notification handlers wait before telling iOS they are done.
     public func waitForBadgeUpdates() async {
@@ -203,8 +212,10 @@ public final class TaskStore {
 
     // MARK: - Queued changes (complete, snooze, capture)
 
-    public func complete(itemID: String) async {
-        _ = await perform(.complete(itemID: itemID), mayOvertakeQueue: false)
+    @discardableResult
+    public func complete(itemID: String) async -> Bool {
+        if case .failed = await perform(.complete(itemID: itemID), mayOvertakeQueue: false) { return false }
+        return true
     }
 
     public func snooze(itemID: String, _ request: SnoozeRequest) async {
@@ -871,7 +882,10 @@ public final class TaskStore {
             // Older changes are still queued. Queue this one behind them so the
             // server sees them in the order the user made them.
             let entry = enqueue(mutation, error: nil)
-            await replayOutbox()
+            let report = await replayOutbox()
+            if report.dropped.contains(where: { $0.id == entry.id }) {
+                return .failed(alertMessage ?? "The server rejected the queued change.")
+            }
             return .queued(entry)
         }
 
@@ -945,7 +959,7 @@ public final class TaskStore {
         updateBadge()
         syncError = nil
         organizationNeedsRefresh = false
-        saveState()
+        saveState(refreshedAt: time)
     }
 
     private func mutateState(_ change: (inout AppState) -> Void) {
@@ -1040,11 +1054,16 @@ public final class TaskStore {
         saveOutbox()
     }
 
-    private func saveState() {
+    private func saveState(refreshedAt: Date? = nil) {
         do {
             try cache?.saveState(state)
         } catch {
             syncError = "Could not save the local cache: \(error.localizedDescription)"
+        }
+        do {
+            try publishWidgetState?(state, refreshedAt)
+        } catch {
+            syncError = "Could not update widgets: \(error.localizedDescription)"
         }
     }
 

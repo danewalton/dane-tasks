@@ -29,6 +29,8 @@ Reconciled against the current code and docs on December 10, 2026. These are imp
   Inbox and List Detail have **Show Completed** in their menu. Tap a completed task's checkbox or swipe to mark it not done.
 - [x] **F3. Reorder tasks and lists** (`web`, `ios`)
   Drag tasks within a list or between sections; custom lists can also be dragged into order. Both clients now show insertion gaps and name highlights instead of drop rows (see List folders below), plus Move Up/Down menus. Ordering uses the existing `PATCH` `sort_order` calls; Inbox stays pinned and Today stays date ordered. Organization requires a server connection; existing offline complete/snooze/capture behavior is unchanged. Simulator gesture checks covered the earlier drop-row design; the new gap design still needs a check on a device.
+- [x] **F5. Today, Inbox, and Quick Capture widgets** (`ios`)
+  See the next task or a short list on the Home Screen, check off tasks, or put a count or next task on the Lock Screen. See [widget setup](ios/README.md#home-screen-and-lock-screen-widgets).
 - [x] **F9. One-command TestFlight upload** (`ios`)
   `ios/scripts/testflight.sh` tests, sets a build number, archives, and uploads. `ios/scripts/testflight-remote.sh` runs it on the Mac from Linux. See the [iOS README](ios/README.md#upload-to-testflight).
 - [x] **List folders** (`server`, `web`, `ios`, `cli`)
@@ -45,7 +47,6 @@ Reconciled against the current code and docs on December 10, 2026. These are imp
 | # | Idea | Help | Effort | Seen in | Notes |
 |---|------|------|--------|---------|-------|
 | F4 | Notification button tweaks | Medium | Easy | — | Option to require unlocking for **Complete**; add "Snooze 15 min". |
-| F5 | Today widget (Home and Lock Screen) | High | Medium | Things, Reminders, Todoist | Tap to complete with an App Intent. Needs an App Group so the widget can read saved data. |
 | F6 | Share Extension | High | Medium | Things, Todoist, TickTick | Share a link or text from any app; it becomes a task with the link in the notes. |
 | F7 | Background refresh | Medium | Medium | — | Fresher data on open, and queued offline changes go out sooner. |
 | F8 | Siri, Action Button, and Shortcuts actions (App Intents) | High | Medium | Things, Todoist, TickTick | "Add task", "Show Today", "Complete task". Uses the Keychain token, so no token is pasted into a Shortcut. |

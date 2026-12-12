@@ -25,6 +25,8 @@ ios/
 │   │   ├── Notifications.swift  # REMINDER_ACTIONS ids, item_id, "tomorrow 09:00"
 │   │   └── SampleData.swift     # preview data
 │   └── Tests/DaneTasksKitTests/ # fixtures copied from docs/architecture.md
+├── DaneTasksWidgets/        # Home Screen and Lock Screen widgets
+├── WidgetShared/            # widget snapshot file and check-off action
 └── DaneTasks/               # iOS app target
     ├── App/                 # @main app, AppDelegate + notification handling
     ├── Services/            # Keychain, settings, push registration, network monitor
@@ -36,7 +38,7 @@ How it works:
 
 - On launch the app shows the cached state from disk at once, then calls `GET /api/state` in the background. It refreshes again whenever the app comes to the foreground and when the network comes back.
 - Checking off and capturing change the screen at once. If the server rejects the change, it is undone and an alert explains why.
-- **Lists tab:** Inbox and Today sit on top as two large tiles, then **My Lists** shows your folders and lists in your order. Tap **View Options** to switch between **List** (rows) and **Blocks** (a grid of tiles, with each folder as a card). The choice is remembered on this iPhone. At accessibility text sizes, the tiles stack and Blocks uses one column so names have more room. Tap a folder to open or close it (also remembered). Use **+** for a new list or folder. Tap a **…** button to move, rename, or delete it. Deleting a folder keeps its lists: they move to where the folder was, with all their sections and tasks.
+- **Lists tab:** Inbox and Today sit on top as two large tiles, then **My Lists** shows your folders and lists in your order. Tap **View Options** to switch between **List** (rows) and **Blocks** (a grid of tiles, with each folder as a card). The choice is remembered on this iPhone. At accessibility text sizes, the tiles stack and Blocks uses one column so names have more room. Tap a folder to open or close it (also remembered). Sections in a list have a little extra space and a fine divider between them. Use **+** for a new list or folder. Tap a **…** button to move, rename, or delete it. Deleting a folder keeps its lists: they move to where the folder was, with all their sections and tasks.
 - **Dragging:** touch and hold a task, list, or folder, then move it. The native iOS drag session handles lifting, dropping, cancellation, and scrolling near the screen edges. There are no permanent "Drop here" rows.
   - Drag **onto a name** to add to the end of it; the name lights up first. A list goes into a folder (even an empty or closed one). A task goes to the end of a section, or, from **Other Lists**, to the end of another list with no section. Folder names in Other Lists are only headings. Hold over a closed folder or section for a moment and it opens by itself, so you can drop inside it.
   - Drag **between rows** to place it exactly. Rows slide aside and a gap takes the lifted row's place, rather than pushing the destination farther away. A light tap marks a new drop position. An indented gap means inside the folder or section; a gap lined up with the outer rows means outside it. Below the last list of a folder, move your finger right to stay inside or left to land after the folder. To take a task out of a section, drop it above the first section, or move left below the section's last task: the gap appears at the actual landing position above the sections.
@@ -52,6 +54,18 @@ How it works:
 - The server URL is stored in `UserDefaults`. The API token is stored only in the Keychain (this device only, readable after first unlock so Lock Screen buttons work).
 - **Search** queries `GET /api/items?q=…` across every list, preserving server order (open first, then completed in the last 30 days). It matches one literal substring in titles or notes, ASCII case-insensitively. Results show notes and completion status; they are read-only and never replace the full cached snapshot. Clearing the field exits search; failures are shown with Retry.
 - The icon badge is an absolute count of open tasks due before tomorrow (overdue + due today), ignoring reminders and completed/undated tasks. A full refresh establishes the count; cached launch data never overwrites it. Local changes and queued offline actions update that count, including clearing it at zero. Foreground pushes refresh full state without applying their potentially stale badge. The app uses the device's local day; **keep its timezone aligned with server `DEFAULT_TIMEZONE`** for matching day boundaries. Badge-write errors appear as alerts.
+
+## Home Screen and Lock Screen widgets
+
+Open Tasks and let it sync once. Then touch and hold the Home Screen, choose **Edit → Add Widget** (or **+**), and search for **Tasks**. On the Lock Screen, touch and hold, choose **Customize → Lock Screen**, and tap a widget area.
+
+- **Today** shows open tasks with a due date or reminder before tomorrow, earliest first. A red exclamation mark means the due time has passed; a bell marks a reminder.
+- **Inbox** shows open tasks in the order you arranged them. Both widgets show the full count even when there isn't space for every title.
+- **Quick Capture** opens a blank task with the keyboard ready. It works on either screen and doesn't show any task titles.
+- On the **Home Screen**, use the small widget for the first task, or medium and large for a list. Tap the circle to check off a task without opening the app. Offline check-offs wait in the app's usual queue. Tap elsewhere to open the matching tab.
+- On the **Lock Screen**, choose an inline or circular count, or a rectangle with the first task's title. Tap to open the list. Task information is marked private so iOS can hide it when the phone is locked.
+
+The widgets use the app's last sync; they don't contact your server or store your token. Today rolls over at local midnight. Open Tasks to fetch changes made on another device. Removing the token or switching connections clears the widget data.
 
 ## Import from Apple Reminders
 
@@ -89,7 +103,8 @@ Run `xcodegen generate` again after adding or removing files.
    Use your 10-character Team ID from the Apple Developer portal. The bundle ID must match `APNS_BUNDLE_ID` on the server.
 2. Regenerate the project (`xcodegen generate`).
 3. The entitlements file already turns on **Push Notifications** (`aps-environment`) and **Time Sensitive Notifications** (the server sends `interruption-level: time-sensitive`). With automatic signing, Xcode adds both capabilities to the App ID the first time you build for a device. If it doesn't, enable them for the App ID under Certificates, Identifiers & Profiles, or in Xcode under **Signing & Capabilities**.
-4. Build and run on a physical iPhone. The Simulator can't get real APNs tokens.
+4. Both **DaneTasks** and **DaneTasksWidgets** need the same **App Groups** capability: `group.<app bundle ID>` (for example `group.com.yourname.danetasks`). The widget's bundle ID is `<app bundle ID>.widgets`. If automatic signing can't create these, register the widget App ID and the group in your developer account, assign the group to both App IDs, and refresh both provisioning profiles.
+5. Build and run on a physical iPhone. The Simulator can't get real APNs tokens.
 
 `aps-environment` is `development` in the file. When you archive for TestFlight or the App Store, Xcode switches it to `production`. Debug builds register their token with `"environment": "sandbox"`. Release builds, including TestFlight, use `"production"`.
 
@@ -160,4 +175,4 @@ The app target (SwiftUI, UserNotifications, Keychain) only builds in Xcode.
 
 ## Later (v2)
 
-App Intents (`CaptureTaskIntent`), a Today widget, and a Share Extension can each link `DaneTasksKit` and reuse `APIClient`, `TaskStore`, and `LocalCache`. To share the cache and outbox with them, move the token to a shared Keychain access group and point `LocalCache(directory:)` at an App Group container instead of `LocalCache.defaultDirectory()`.
+A capture App Intent and a Share Extension could reuse `DaneTasksKit`. The widgets already share a small snapshot through an App Group. Their check-off action runs in the app, so the Keychain token, full cache, and offline queue stay private to Tasks.

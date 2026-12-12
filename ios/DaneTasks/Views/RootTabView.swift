@@ -33,6 +33,13 @@ struct RootTabView: View {
             ItemEditorSheet(itemID: route.id)
         }
         .storeAlert()
+        .onOpenURL { url in
+            guard url.scheme == "danetasks", let host = url.host,
+                  WidgetList(rawValue: host) != nil || host == "capture" else { return }
+            router.editingItem = nil
+            router.isCapturing = settings.isConfigured && host == "capture"
+            router.selectedTab = settings.isConfigured ? (host == "today" ? .today : .inbox) : .settings
+        }
         .onChange(of: scenePhase, initial: true) { _, phase in
             // Launch shows the cached state at once; this fetches fresh state
             // and sends anything waiting in the outbox.

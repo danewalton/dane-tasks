@@ -126,9 +126,13 @@ extension AppState {
     /// earliest first. "Today" is the local day in `calendar.timeZone`.
     public func todayItems(now: Date, calendar: Calendar) -> [TaskItem] {
         let startOfTomorrow = SnoozeDates.tomorrowMorning(after: now, calendar: calendar, hour: 0)
+        return scheduledItems(before: startOfTomorrow)
+    }
+
+    func scheduledItems(before cutoff: Date) -> [TaskItem] {
         return items
             .compactMap { item -> (TaskItem, Date)? in
-                guard !item.isCompleted, let date = item.todayDate(before: startOfTomorrow) else { return nil }
+                guard !item.isCompleted, let date = item.todayDate(before: cutoff) else { return nil }
                 return (item, date)
             }
             .sorted { ($0.1, $0.0.title) < ($1.1, $1.0.title) }

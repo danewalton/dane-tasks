@@ -92,7 +92,8 @@ final class TaskStoreTests: XCTestCase {
         XCTAssertEqual(cache.loadState()?.item(id: Fixture.milkID)?.completedAt, now)
 
         await gate.open()
-        await task.value
+        let completed = await task.value
+        XCTAssertTrue(completed)
 
         XCTAssertEqual(store.state.item(id: Fixture.milkID)?.completedAt, serverTime)
         XCTAssertEqual(server.calls, ["POST /api/items/\(Fixture.milkID)/complete"])

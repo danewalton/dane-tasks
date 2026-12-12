@@ -180,7 +180,7 @@ final class OrganizationTests: XCTestCase {
         XCTAssertEqual(server.requests.count, 1, "other writes wait for ordering to finish")
         await gate.open()
         await ordering.value
-        await completing.value
+        _ = await completing.value
         XCTAssertEqual(server.requests.map(\.httpMethod), Array(repeating: "PATCH", count: 6) + ["POST"])
         XCTAssertTrue(store.state.item(id: "a")!.isCompleted)
         XCTAssertEqual(store.state.item(id: "a")?.sortOrder, -2)

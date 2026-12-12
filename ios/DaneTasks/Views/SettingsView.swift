@@ -39,7 +39,11 @@ struct SettingsView: View {
         }
         .confirmationDialog("Remove the saved token?", isPresented: $isConfirmingRemoveToken, titleVisibility: .visible) {
             Button("Remove Token", role: .destructive) {
-                settings.removeToken()
+                do { try settings.removeToken() }
+                catch {
+                    store.alertMessage = error.localizedDescription
+                    return
+                }
                 saveMessage = nil
                 Haptics.warning()
             }

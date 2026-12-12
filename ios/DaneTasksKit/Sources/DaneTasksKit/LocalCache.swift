@@ -47,8 +47,7 @@ public struct LocalCache: Sendable {
         self.directory = directory
     }
 
-    /// `Application Support/DaneTasks`. A widget or share extension would move
-    /// this into an App Group container instead.
+    /// `Application Support/DaneTasks`. Widgets read a separate, smaller snapshot.
     public static func defaultDirectory() -> URL {
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
             ?? FileManager.default.temporaryDirectory

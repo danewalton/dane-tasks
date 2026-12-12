@@ -2,6 +2,7 @@ import DaneTasksKit
 import Foundation
 import Observation
 import UserNotifications
+import WidgetKit
 
 enum AppTab: Hashable {
     case inbox, today, lists, search, settings
@@ -42,18 +43,42 @@ final class AppServices {
         self.connectivity = connectivity
     }
 
-    static func live() -> AppServices {
+    static let shared = live()
+
+    private static func live() -> AppServices {
         let settings = AppSettings()
         let configuration = settings.configuration
         let api = APIClient(configuration: { configuration.get() })
         let badgeUpdater = BadgeUpdater { count in
             try await UNUserNotificationCenter.current().setBadgeCount(count)
         }
+        var previousWidget: WidgetSnapshot?
         let store = TaskStore(
             api: api,
             cache: LocalCache(directory: LocalCache.defaultDirectory()),
-            badgeUpdater: badgeUpdater
+            badgeUpdater: badgeUpdater,
+            publishWidgetState: { state, refreshedAt in
+                guard settings.isConfigured else { return }
+                // A cold launch can complete a cached task before the first fetch.
+                // Only publish that cache if the widget belongs to the same connection.
+                if refreshedAt == nil, previousWidget == nil { previousWidget = try WidgetFile.read() }
+                guard refreshedAt != nil || previousWidget?.connectionID == settings.widgetConnectionID,
+                      let syncedAt = refreshedAt ?? previousWidget?.syncedAt else { return }
+                let next = WidgetSnapshot(state: state, connectionID: settings.widgetConnectionID, syncedAt: syncedAt)
+                guard previousWidget != next else { return }
+                try WidgetFile.write(next)
+                previousWidget = next
+                WidgetCenter.shared.reloadAllTimelines()
+            }
         )
+        settings.onConnectionChange = { [weak store] in
+            store?.connectionDidChange()
+            previousWidget = nil
+            do { try WidgetFile.clear() }
+            catch { store?.alertMessage = "Could not clear widgets: \(error.localizedDescription)" }
+            WidgetCenter.shared.reloadAllTimelines()
+        }
+        if !settings.isConfigured { settings.onConnectionChange?() }
         badgeUpdater.onError = { [weak store] error in
             store?.alertMessage = "Could not update the app badge: \(error.localizedDescription)"
         }

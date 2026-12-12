@@ -15,7 +15,7 @@ import UserNotifications
 final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDelegate {
     // Lazy so it is built on the main actor at first use, not in NSObject's
     // nonisolated init().
-    private(set) lazy var services = AppServices.live()
+    private(set) lazy var services = AppServices.shared
 
     func application(
         _ application: UIApplication,

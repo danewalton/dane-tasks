@@ -183,7 +183,7 @@ final class BadgeAndPermissionTests: XCTestCase {
         XCTAssertEqual(store.badgeCount, 0)
         XCTAssertTrue(store.state.items[0].isCompleted)
         await gate.open()
-        await completing.value
+        _ = await completing.value
         XCTAssertEqual(store.badgeCount, 0)
     }
 }

@@ -27,6 +27,7 @@ targets:
     deploymentTarget: "17.0"
     sources:
       - path: DaneTasks
+      - path: WidgetShared
     # Bundle ID and team come from here (see README).
     configFiles:
       Debug: Config/Signing.xcconfig
@@ -39,6 +40,27 @@ targets:
         ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
         TARGETED_DEVICE_FAMILY: "1"
         ENABLE_PREVIEWS: YES
+    dependencies:
+      - package: DaneTasksKit
+      - target: DaneTasksWidgets
+        embed: true
+  DaneTasksWidgets:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: DaneTasksWidgets
+      - path: WidgetShared
+    configFiles:
+      Debug: Config/Signing.xcconfig
+      Release: Config/Signing.xcconfig
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: "$(inherited).widgets"
+        INFOPLIST_FILE: DaneTasksWidgets/Info.plist
+        CODE_SIGN_ENTITLEMENTS: DaneTasksWidgets/Widgets.entitlements
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) WIDGET_EXTENSION"
+        TARGETED_DEVICE_FAMILY: "1"
+        SKIP_INSTALL: YES
     dependencies:
       - package: DaneTasksKit
   DaneTasksUITests:

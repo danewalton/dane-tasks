@@ -38,6 +38,18 @@ final class OrganizationDragTests: XCTestCase {
         app.terminate()
     }
 
+    func testWidgetLinksOpenMatchingTabs() throws {
+        app.open(try XCTUnwrap(URL(string: "danetasks://today")))
+        XCTAssertTrue(app.navigationBars["Today"].waitForExistence(timeout: 5))
+        app.open(try XCTUnwrap(URL(string: "danetasks://inbox")))
+        XCTAssertTrue(app.navigationBars["Inbox"].waitForExistence(timeout: 5))
+        app.open(try XCTUnwrap(URL(string: "danetasks://capture")))
+        XCTAssertTrue(app.navigationBars["Quick Capture"].waitForExistence(timeout: 5))
+        app.terminate()
+        app.open(try XCTUnwrap(URL(string: "danetasks://today")))
+        XCTAssertTrue(app.navigationBars["Today"].waitForExistence(timeout: 5))
+    }
+
     func testInboxDropPersistsAndSurvivesRefresh() async throws {
         let source = text("Alpha").coordinate(withNormalizedOffset: CGVector(dx: 0.6, dy: 0.5))
         let destination = text("Charlie").coordinate(withNormalizedOffset: CGVector(dx: 0.6, dy: 2.5))

@@ -28,22 +28,27 @@ final class AppSettings {
     private(set) var isConfigured: Bool
 
     let configuration = ConfigurationBox()
+    private(set) var widgetConnectionID: UUID
+    var onConnectionChange: (() -> Void)?
 
     private let defaults: UserDefaults
     private let keychain: KeychainStore
 
     private enum Keys {
         static let serverURL = "serverURL"
+        static let widgetConnection = "widgetConnection"
     }
 
     init(defaults: UserDefaults = .standard, keychain: KeychainStore = .apiToken) {
         self.defaults = defaults
         self.keychain = keychain
+        widgetConnectionID = defaults.string(forKey: Keys.widgetConnection).flatMap(UUID.init(uuidString:)) ?? UUID()
         let url = defaults.string(forKey: Keys.serverURL) ?? ""
         let token = keychain.read() ?? ""
         serverURL = url
         hasToken = !token.isEmpty
         isConfigured = false
+        defaults.set(widgetConnectionID.uuidString, forKey: Keys.widgetConnection)
         apply(url: url, token: token)
     }
 
@@ -66,14 +71,24 @@ final class AppSettings {
         serverURL = url.absoluteString
         let token = trimmedToken.isEmpty ? (keychain.read() ?? "") : trimmedToken
         hasToken = !token.isEmpty
-        apply(url: serverURL, token: token)
+        changeConnection(url: serverURL, token: token)
         return nil
     }
 
-    func removeToken() {
-        try? keychain.delete()
+    func removeToken() throws {
+        try keychain.delete()
         hasToken = false
-        apply(url: serverURL, token: "")
+        changeConnection(url: serverURL, token: "")
+    }
+
+    private func changeConnection(url: String, token: String) {
+        let previous = configuration.get()
+        apply(url: url, token: token)
+        if configuration.get() != previous {
+            widgetConnectionID = UUID()
+            defaults.set(widgetConnectionID.uuidString, forKey: Keys.widgetConnection)
+            onConnectionChange?()
+        }
     }
 
     private func apply(url: String, token: String) {

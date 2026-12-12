@@ -7,6 +7,7 @@ Personal task and reminder system with a Rust backend on a Synology NAS, multi-c
 - Capture tasks quickly from any device (work PC, personal PC, iPhone) using plain English.
 - Keep real lists and collapsible **sections** everywhere without fighting Apple Reminders sync limits or iCloud.com.
 - Keep the iPhone as the main viewer and notification device using a native SwiftUI app and Apple Push Notifications (APNs).
+- See Today or Inbox, check off a task, or open Quick Capture from an [iPhone widget](ios/README.md#home-screen-and-lock-screen-widgets).
 
 ## Architecture at a glance
 
