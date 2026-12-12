@@ -231,6 +231,7 @@ async fn capture(state: &AppState, text: &str, timezone: Tz) -> Result<Reply, Ap
         text: text.to_owned(),
         timezone: None,
         source: Some("telegram".to_owned()),
+        preview_items: None,
     };
     let response = match capture::run(&state.db, state.capture.as_ref(), timezone, request).await {
         Ok(response) => response,

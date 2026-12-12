@@ -49,12 +49,13 @@ How it works:
   - Lift your finger somewhere that isn't a target, or drag off the list, to cancel. Nothing is saved until you drop.
   - A drop lands at once and saves in the background. If saving fails, the move is undone, an alert explains the error, and the screen shows the confirmed server state.
   - Without dragging, tap **…** for **Move Up/Down**, **Move to Folder** (lists), and **Move To** (tasks). These buttons are accessible with VoiceOver. This keeps the long-press menu from competing with the drag gesture. Swipe actions still work. Today keeps its long-press menu, stays sorted by date, and can't be reordered.
-- **Inbox triage:** Inbox is one queue with no sections, and is the same screen in the Inbox tab and the Lists tab. Tap a task's **title** to rename it. Tap the **rest of the row** to choose a list, grouped by folder; if the list has sections, choose one or **No Section**. The task stays in Inbox until the server saves the move. If saving fails, the sheet stays open with the error, and **Cancel** leaves the task as it was. The checkbox and swipe actions still complete and delete. Other lists and Today keep the full editor.
+- **Inbox triage:** Inbox is one queue with no sections, and is the same screen in the Inbox tab and the Lists tab. Tap a task's **title** to rename it. Tap the **rest of the row** to choose a list, grouped by folder; if the list has sections, choose one or **No Section**. To move several tasks together, choose **Select Tasks**, select the rows, then choose **Move** and a destination. Each move saves separately; if one fails, the sheet reports how many moved and lets you retry the remaining tasks. The checkbox and swipe actions still complete and delete. Other lists and Today keep the full editor.
 - **Adding tasks:** Choose **Add Item** from the screen's **More** menu to open a bar above the keyboard. Type a task and press Return to add it; keep typing to add several. The floating **+** hides while the bar is open and returns when you finish.
 - Organization changes show on screen at once and are saved as sequential `PATCH` requests in the background, using the same negative ranks as the web app. Open and completed tasks are ordered independently; placeholders cannot be dragged. Other edits wait for an in-flight organization save, and several quick drops are saved in order. If a save fails, the unsaved steps are undone, an alert explains the error, and the app reloads the server state; if that reload fails, refresh successfully before organizing again. Moves/reordering are not queued offline, and pending offline changes must sync first.
 - If the server can't be reached, `complete`, `snooze`, and `capture` wait in a small outbox saved to disk. They are sent in order on the next refresh. Replay stops at the first network or server error and tries again later. Entries the server rejects for good (for example `404` for a deleted item) are dropped so the queue can't get stuck.
 - The server URL is stored in `UserDefaults`. The API token is stored only in the Keychain (this device only, readable after first unlock so Lock Screen buttons work).
-- **Search** queries `GET /api/items?q=…` across every list, preserving server order (open first, then completed in the last 30 days). It matches one literal substring in titles or notes, ASCII case-insensitively. Results show notes and completion status; they are read-only and never replace the full cached snapshot. Clearing the field exits search; failures are shown with Retry.
+- **Search** queries `GET /api/items?q=…` across every list, preserving server order (open first, then completed in the last 30 days). It matches one literal substring in titles or notes, ASCII case-insensitively. Tap a result to open its details and edit it; search results still do not replace the full cached snapshot. Clearing the field exits search; failures are shown with Retry.
+- In **Quick Capture**, **Add** keeps the quick save flow. Choose **Preview before adding** to review the parsed list and dates, change a due date or reminder, then tap **Save** to save those reviewed values.
 - The icon badge is an absolute count of open tasks due before tomorrow (overdue + due today), ignoring reminders and completed/undated tasks. A full refresh establishes the count; cached launch data never overwrites it. Local changes and queued offline actions update that count, including clearing it at zero. Foreground pushes refresh full state without applying their potentially stale badge. The app uses the device's local day; **keep its timezone aligned with server `DEFAULT_TIMEZONE`** for matching day boundaries. Badge-write errors appear as alerts.
 
 ## Home Screen and Lock Screen widgets
@@ -161,6 +162,20 @@ After this one-time setup, the upload never asks for your Mac password. It works
 
 The scripts never put these files in the repository. Anyone who can log in to your Mac account can use them to sign and upload, so keep that account secure. To undo the setup, run `security delete-keychain ~/Library/Keychains/dane-tasks-signing.keychain-db`, delete `~/.config/dane-tasks`, and revoke the key in App Store Connect.
 
+#### Use your own App Store profiles
+
+If export says the store profiles don't include your Apple Distribution certificate, [create App Store Connect profiles](https://developer.apple.com/help/account/provisioning-profiles/create-an-app-store-provisioning-profile/) for the app, `.share`, and `.widgets` bundle IDs. Select the same distribution certificate you imported during setup for all three. Install them on the Mac through **Xcode → Settings → Accounts → Download Manual Profiles**.
+
+Add the three profile names to `ios/Config/Signing.local.xcconfig` in the Mac build checkout, for example:
+
+```text
+APP_STORE_APP_PROFILE = DaneTasks App Store
+APP_STORE_SHARE_PROFILE = DaneTasks Share App Store
+APP_STORE_WIDGET_PROFILE = DaneTasks Widget App Store
+```
+
+The archive still uses automatic signing. Only export uses these profiles. Leave all three unset to keep automatic export signing.
+
 ## First run
 
 1. Open **Settings**, enter the server address (for example `https://tasks.example.com`) and the `API_TOKEN`, then tap **Save**. You can leave the token blank to keep it for the same server. Enter a token explicitly when changing to another address.
@@ -173,9 +188,9 @@ Notification buttons (`Complete`, `Snooze 1 Hour`, `Tomorrow 9 AM`) run in the b
 
 The tests cover the `DaneTasksKit` package: JSON fixtures, API/query encoding and errors, search cancellation and stale responses, notification permission policy, badge date boundaries and serialized writes, optimistic/offline badge updates and refresh races, outbox replay, and "tomorrow 09:00" date math. Organization tests cover saved task/list order, cross-list and section moves, completed-task grouping, overlapping edits, and recovery after partial saves.
 
-They also cover folders (old caches without folders, mixed order, moves into/out of/between folders, folder delete), where drops land (`DropPlacement.swift`), Inbox triage (title-only edits, moves that wait for the server, stale destinations, failed saves), and Reminders import (date and field conversion, batches, repeat imports, retry after a failure).
+They also cover folders (old caches without folders, mixed order, moves into/out of/between folders, folder delete), where drops land (`DropPlacement.swift`), Inbox triage (title-only edits, moves that wait for the server, stale destinations, failed saves), editing search results outside the cache, reviewed capture request encoding, and Reminders import (date and field conversion, batches, repeat imports, retry after a failure).
 
-The **DaneTasksDragTests** scheme also runs real long-press drag gestures in the iOS Simulator, checking the saved order and membership against a separate fake server. It covers Inbox ordering, folders, empty/closed sections, moving out of groups, cross-list moves, cancellation, failed saves (the move is undone), edge scrolling, the Blocks layout (moving into and out of folder cards, cancelling), switching between List and Blocks, the non-drag actions menu, and adding several tasks from the keyboard bar. Screenshot tests cover both layouts, the composer, and other main screens. No real tasks or Reminders are used.
+The **DaneTasksDragTests** scheme also runs iOS Simulator interaction tests against a separate fake server. It covers Inbox ordering and bulk moves, search-result editing, reviewing a capture date before saving, folders, empty/closed sections, moving out of groups, cross-list moves, cancellation, failed saves (the move is undone), edge scrolling, the Blocks layout (moving into and out of folder cards, cancelling), switching between List and Blocks, the non-drag actions menu, and adding several tasks from the keyboard bar. Screenshot tests cover both layouts, the composer, and other main screens. No real tasks or Reminders are used.
 
 Run the fake server on the Mac in one terminal:
 

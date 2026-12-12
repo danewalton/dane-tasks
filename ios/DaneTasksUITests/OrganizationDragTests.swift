@@ -64,6 +64,55 @@ final class OrganizationDragTests: XCTestCase {
         XCTAssertTrue(saved["remind_at"] is NSNull)
     }
 
+    func testBulkInboxMoveSavesEachSelectedTask() async throws {
+        app.buttons["More"].tap()
+        app.buttons["Select Tasks"].tap()
+        app.buttons["Alpha"].tap()
+        app.buttons["Bravo"].tap()
+        app.buttons["Move 2"].tap()
+        app.buttons["Work"].tap()
+
+        let alpha = try await record("alpha", in: "items") { $0["list_id"] as? String == "work" }
+        let bravo = try await record("bravo", in: "items") { $0["list_id"] as? String == "work" }
+        XCTAssertEqual(alpha["list_id"] as? String, "work")
+        XCTAssertEqual(bravo["list_id"] as? String, "work")
+        XCTAssertTrue(alpha["section_id"] is NSNull)
+        XCTAssertTrue(bravo["section_id"] is NSNull)
+    }
+
+    func testSearchResultOpensTheTaskEditor() throws {
+        app.tabBars.buttons["Search"].tap()
+        let search = app.searchFields.firstMatch
+        XCTAssertTrue(search.waitForExistence(timeout: 3))
+        search.tap()
+        search.typeText("Alpha")
+        let result = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Alpha")).firstMatch
+        XCTAssertTrue(result.waitForExistence(timeout: 5))
+        result.tap()
+
+        XCTAssertTrue(app.navigationBars["Details"].waitForExistence(timeout: 3))
+        XCTAssertTrue(app.textFields["Title"].exists || app.textViews["Title"].exists)
+    }
+
+    func testCapturePreviewCanClearParsedDateBeforeSaving() async throws {
+        app.buttons["Quick Capture"].tap()
+        app.typeText("Review plan tomorrow at 9am")
+        app.buttons["Preview before adding"].tap()
+        app.swipeUp()
+
+        let dueDate = app.switches["Due date"]
+        XCTAssertTrue(dueDate.waitForExistence(timeout: 5))
+        dueDate.tap()
+        let beforeSave = try await server("/inspect")
+        XCTAssertEqual((beforeSave["items"] as? [[String: Any]])?.count, 6)
+        app.buttons["Save"].tap()
+
+        let saved = try await record("captured-6", in: "items")
+        XCTAssertEqual(saved["title"] as? String, "Reviewed task")
+        XCTAssertTrue(saved["due_at"] is NSNull)
+        XCTAssertEqual(saved["list_id"] as? String, "work")
+    }
+
     func testCancellationClearsPreviewWithoutSavingAndNextDragWorks() async throws {
         let end = app.navigationBars["Inbox"].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.2))
         cell("charlie").coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.5))

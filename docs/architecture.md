@@ -108,7 +108,7 @@ The server sets `journal_mode = WAL`, `foreign_keys = ON`, `synchronous = NORMAL
 
 ## 3. HTTP API Contract
 
-All `/api/*` routes require `Authorization: Bearer <API_TOKEN>` except webhook routes, which verify their own secret, and `POST /api/capture`, which also accepts a `CAPTURE_TOKEN` bearer. `/healthz`, `/version`, `/quick-add`, and `/app` are unauthenticated. `GET /calendar/<CALENDAR_FEED_TOKEN>.ics` returns a read-only iCalendar subscription of open tasks with due dates. Unset or incorrect feed secrets return 404. See [calendar setup and rotation](../README.md#subscribe-in-apple-calendar).
+All `/api/*` routes require `Authorization: Bearer <API_TOKEN>` except webhook routes, which verify their own secret, and `POST /api/capture`, which also accepts a `CAPTURE_TOKEN` bearer. The capture preview endpoint requires the full API token. `/healthz`, `/version`, `/quick-add`, and `/app` are unauthenticated. `GET /calendar/<CALENDAR_FEED_TOKEN>.ics` returns a read-only iCalendar subscription of open tasks with due dates. Unset or incorrect feed secrets return 404. See [calendar setup and rotation](../README.md#subscribe-in-apple-calendar).
 
 ### JSON Conventions
 
@@ -199,6 +199,8 @@ All `/api/*` routes require `Authorization: Bearer <API_TOKEN>` except webhook r
   - If the LLM call fails, the server still saves the text as one `Inbox` item and adds an optional `"warning": "<short reason>"` field to the response. The field is left out when parsing succeeds.
   - Blank `text` returns `400`. An unknown or missing `timezone` falls back to `DEFAULT_TIMEZONE`.
   - Every item stores the original `text` in `raw_input`. An unknown list name puts the item in `Inbox` with no section. A known list with an unknown section keeps the list with `section_id = null`.
+- `POST /api/capture/preview` takes the same text, timezone, and source fields, and returns the parsed item fields and any warning without saving anything. The full API token is required.
+- To save a reviewed preview, send its `items` as `preview_items` in `POST /api/capture`, along with the original text, timezone, and source. The server validates current list and section IDs and saves those exact titles, dates, recurrence, and priority instead of parsing again. Existing capture clients can omit `preview_items`.
 
 ### Folders, Lists & Sections
 

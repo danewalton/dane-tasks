@@ -4,7 +4,7 @@
 //! format described in `docs/architecture.md`. The server enables the `sqlx` feature so it
 //! can read and write the same types in SQLite.
 
-pub use capture::{CaptureRequest, CaptureResponse};
+pub use capture::{CapturePreviewItem, CapturePreviewResponse, CaptureRequest, CaptureResponse};
 pub use device::{Environment, RegisterDeviceRequest, TestPushResponse};
 pub use error::{ErrorBody, ErrorCode, ErrorDetail};
 pub use folder::{CreateFolderRequest, Folder, UpdateFolderRequest};

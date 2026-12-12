@@ -3,7 +3,7 @@ mod common;
 use axum::http::{Method, StatusCode, header};
 use serde_json::json;
 
-use common::{API_TOKEN, TestApp, request};
+use common::{API_TOKEN, TestApp, parsed, parser, request, test_config};
 use dane_tasks_shared::ErrorCode;
 
 #[tokio::test]
@@ -109,6 +109,34 @@ async fn correct_token_is_accepted_with_any_scheme_case() {
     );
 
     app.send(request).await.expect_status(StatusCode::OK);
+}
+
+#[tokio::test]
+async fn capture_token_cannot_use_the_preview_endpoint() {
+    let capture_token = "c".repeat(64);
+    let app = TestApp::with_parser(
+        test_config(&[("CAPTURE_TOKEN", &capture_token)]),
+        parser(|_| Ok(vec![parsed("Task")])),
+    )
+    .await;
+
+    app.send(request(
+        Method::POST,
+        "/api/capture/preview",
+        Some(&capture_token),
+        Some(json!({ "text": "Task" })),
+    ))
+    .await
+    .expect_error(StatusCode::UNAUTHORIZED, ErrorCode::Unauthorized);
+
+    app.send(request(
+        Method::POST,
+        "/api/capture",
+        Some(&capture_token),
+        Some(json!({ "text": "Task" })),
+    ))
+    .await
+    .expect_status(StatusCode::CREATED);
 }
 
 #[tokio::test]

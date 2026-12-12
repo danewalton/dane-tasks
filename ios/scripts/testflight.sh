@@ -19,7 +19,9 @@ Options:
   -h, --help     Show this help.
 
 Needs Xcode, XcodeGen, and ios/Config/Signing.local.xcconfig with
-DEVELOPMENT_TEAM and PRODUCT_BUNDLE_IDENTIFIER. Output goes to
+DEVELOPMENT_TEAM and PRODUCT_BUNDLE_IDENTIFIER. To use manual App Store
+profiles at export, set APP_STORE_APP_PROFILE, APP_STORE_SHARE_PROFILE,
+and APP_STORE_WIDGET_PROFILE in that file. Output goes to
 $DANE_TASKS_BUILD_DIR (default ~/Builds/DaneTasks), outside the repository.
 
 Signing: after ios/scripts/testflight-signing-setup.sh, it runs without a
@@ -58,12 +60,22 @@ cd "$ios_dir"
 signing=Config/Signing.local.xcconfig
 [ -f "$signing" ] || die "create ios/$signing with DEVELOPMENT_TEAM and PRODUCT_BUNDLE_IDENTIFIER (see ios/README.md)"
 setting() {
-  sed -n -E "s/^[[:space:]]*$1[[:space:]]*=[[:space:]]*([^[:space:]]+)[[:space:]]*$/\1/p" "$signing" | tail -1
+  sed -n -E "s/^[[:space:]]*$1[[:space:]]*=[[:space:]]*(.*[^[:space:]])[[:space:]]*$/\1/p" "$signing" | tail -1
 }
 team=$(setting DEVELOPMENT_TEAM)
 bundle_id=$(setting PRODUCT_BUNDLE_IDENTIFIER)
 [[ "$team" =~ ^[A-Z0-9]{10}$ ]] || die "set DEVELOPMENT_TEAM in ios/$signing to your 10-character Team ID"
-[ -n "$bundle_id" ] || die "set PRODUCT_BUNDLE_IDENTIFIER in ios/$signing"
+[[ "$bundle_id" =~ ^[A-Za-z0-9.-]+$ ]] || die "set PRODUCT_BUNDLE_IDENTIFIER in ios/$signing to a valid bundle ID"
+
+app_profile=$(setting APP_STORE_APP_PROFILE)
+share_profile=$(setting APP_STORE_SHARE_PROFILE)
+widget_profile=$(setting APP_STORE_WIDGET_PROFILE)
+signing_style=automatic
+if [ -n "$app_profile$share_profile$widget_profile" ]; then
+  [ -n "$app_profile" ] && [ -n "$share_profile" ] && [ -n "$widget_profile" ] ||
+    die "set all three APP_STORE_*_PROFILE names in ios/$signing"
+  signing_style=manual
+fi
 
 if [ "$allow_dirty" -eq 0 ] && [ -n "$(git status --porcelain -- .)" ]; then
   git status --short -- . >&2
@@ -162,13 +174,21 @@ cat >"$out/ExportOptions.plist" <<EOF
 <dict>
   <key>method</key><string>app-store-connect</string>
   <key>destination</key><string>$destination</string>
-  <key>signingStyle</key><string>automatic</string>
+  <key>signingStyle</key><string>$signing_style</string>
   <key>teamID</key><string>$team</string>
   <key>manageAppVersionAndBuildNumber</key><false/>
   <key>uploadSymbols</key><true/>
 </dict>
 </plist>
 EOF
+if [ "$signing_style" = manual ]; then
+  profile_key=${bundle_id//./\\.}
+  options=$out/ExportOptions.plist
+  plutil -insert provisioningProfiles -xml '<dict/>' "$options"
+  plutil -insert "provisioningProfiles.$profile_key" -string "$app_profile" "$options"
+  plutil -insert "provisioningProfiles.$profile_key\\.share" -string "$share_profile" "$options"
+  plutil -insert "provisioningProfiles.$profile_key\\.widgets" -string "$widget_profile" "$options"
+fi
 
 step export xcodebuild -exportArchive -archivePath "$archive" \
   -exportOptionsPlist "$out/ExportOptions.plist" -exportPath "$out/export" \

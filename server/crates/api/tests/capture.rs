@@ -5,7 +5,7 @@ use serde_json::json;
 
 use common::{TestApp, parsed, parser, request, test_config};
 use dane_tasks_api::capture::{ParseError, ParsedItem};
-use dane_tasks_shared::{CaptureResponse, ErrorCode};
+use dane_tasks_shared::{CapturePreviewResponse, CaptureResponse, ErrorCode, Timestamp};
 
 #[tokio::test]
 async fn capture_saves_parsed_items_with_the_raw_text() {
@@ -88,6 +88,74 @@ async fn capture_keeps_the_text_when_the_parser_fails() {
             .as_deref()
             .is_some_and(|warning| warning.contains("timed out")),
         "{response:?}"
+    );
+}
+
+#[tokio::test]
+async fn capture_preview_does_not_save_and_commit_uses_reviewed_fields() {
+    let app = TestApp::with_parser(
+        test_config(&[]),
+        parser(|_| {
+            Ok(vec![ParsedItem {
+                list: Some("Work".to_owned()),
+                section: Some("Planning".to_owned()),
+                due_at: Some("2026-03-02T15:00:00Z".to_owned()),
+                priority: 2,
+                ..parsed("Review plan")
+            }])
+        }),
+    )
+    .await;
+    let work = app.create_list("Work").await;
+    let section = app.create_section(&work, "Planning").await;
+    let request = json!({
+        "text": "Review plan tomorrow",
+        "timezone": "America/Los_Angeles",
+        "source": "ios",
+    });
+
+    let preview: CapturePreviewResponse = app
+        .post("/api/capture/preview", request.clone())
+        .await
+        .expect_status(StatusCode::OK)
+        .json();
+
+    assert_eq!(preview.items.len(), 1);
+    assert_eq!(preview.items[0].list_id, work.id);
+    assert_eq!(preview.items[0].section_id, Some(section.id.clone()));
+    assert_eq!(
+        preview.items[0].due_at.unwrap().to_string(),
+        "2026-03-02T15:00:00Z"
+    );
+    assert!(app.state().await.items.is_empty());
+
+    let mut reviewed = preview.items;
+    reviewed[0].due_at = Some("2026-03-03T18:30:00Z".parse::<Timestamp>().unwrap());
+    let response: CaptureResponse = app
+        .post(
+            "/api/capture",
+            json!({
+                "text": "Review plan tomorrow",
+                "timezone": "America/Los_Angeles",
+                "source": "ios",
+                "preview_items": reviewed,
+            }),
+        )
+        .await
+        .expect_status(StatusCode::CREATED)
+        .json();
+
+    assert_eq!(response.items.len(), 1);
+    assert_eq!(response.items[0].title, "Review plan");
+    assert_eq!(response.items[0].list_id, work.id);
+    assert_eq!(response.items[0].section_id, Some(section.id));
+    assert_eq!(
+        response.items[0].due_at.unwrap().to_string(),
+        "2026-03-03T18:30:00Z"
+    );
+    assert_eq!(
+        response.items[0].raw_input.as_deref(),
+        Some("Review plan tomorrow")
     );
 }
 

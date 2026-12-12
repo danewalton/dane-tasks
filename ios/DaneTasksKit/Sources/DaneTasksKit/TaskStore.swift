@@ -246,12 +246,17 @@ public final class TaskStore {
     }
 
     /// Posts freehand text to `POST /api/capture`.
-    public func capture(text: String, timeZone: String, source: String = "ios") async -> CaptureOutcome {
+    public func capture(
+        text: String,
+        timeZone: String,
+        source: String = "ios",
+        previewItems: [CapturePreviewItem]? = nil
+    ) async -> CaptureOutcome {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return .failed(message: "Type something to capture.") }
         let placeholderID = TaskItem.placeholderPrefix + UUID().uuidString
         let mutation = PendingMutation.capture(
-            request: CaptureRequest(text: trimmed, timezone: timeZone, source: source),
+            request: CaptureRequest(text: trimmed, timezone: timeZone, source: source, previewItems: previewItems),
             placeholderID: placeholderID
         )
         // A capture only creates new items, so it cannot conflict with older
@@ -262,6 +267,7 @@ public final class TaskStore {
                 // The capture used a list this device has not seen yet.
                 Task { await self.refresh() }
             }
+
             return .created(items: response.items, warning: response.warning)
         case .sent(.item):
             return .created(items: [], warning: nil)
@@ -270,6 +276,15 @@ public final class TaskStore {
         case .failed(let message):
             return .failed(message: message)
         }
+    }
+
+    /// Parses text into editable items without saving them.
+    public func previewCapture(
+        text: String,
+        timeZone: String,
+        source: String = "ios"
+    ) async throws -> CapturePreviewResponse {
+        try await api.previewCapture(CaptureRequest(text: text, timezone: timeZone, source: source))
     }
 
     /// Undoes a capture: deletes the created items, or drops the queued text.
@@ -709,9 +724,9 @@ public final class TaskStore {
     // MARK: - Other edits (optimistic, rolled back on failure)
 
     @discardableResult
-    public func updateItem(id: String, _ update: ItemUpdate) async -> Bool {
+    public func updateItem(id: String, _ update: ItemUpdate, knownItem: TaskItem? = nil) async -> Bool {
         await waitForOrganization()
-        guard let previous = state.item(id: id) else {
+        guard let previous = state.item(id: id) ?? knownItem else {
             alertMessage = "This task no longer exists."
             return false
         }

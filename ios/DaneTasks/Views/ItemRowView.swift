@@ -150,7 +150,7 @@ struct ItemRowView: View {
         if let triage {
             triage.chooseDestination(item)
         } else {
-            router.editingItem = ItemRoute(id: item.id)
+            router.editingItem = ItemRoute(id: item.id, initialItem: item)
         }
     }
 
@@ -183,7 +183,7 @@ struct ItemRowView: View {
     private var itemActions: some View {
         if !item.isPlaceholder {
             Button("Edit Details", systemImage: "square.and.pencil") {
-                router.editingItem = ItemRoute(id: item.id)
+                router.editingItem = ItemRoute(id: item.id, initialItem: item)
             }
             if !showsList {
                 Button("Move Up", systemImage: "arrow.up") { step(-1) }

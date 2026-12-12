@@ -92,6 +92,33 @@ final class ModelCodingTests: XCTestCase {
         XCTAssertEqual(body, ["text": "milk", "timezone": "America/Los_Angeles", "source": "ios"])
     }
 
+    func testReviewedCaptureItemUsesServerFieldNames() throws {
+        let item = CapturePreviewItem(
+            listID: "L1",
+            sectionID: nil,
+            title: "Milk",
+            notes: "",
+            dueAt: date("2026-12-13T17:00:00Z"),
+            remindAt: nil,
+            recurrence: .weekly,
+            priority: 2
+        )
+        let request = CaptureRequest(
+            text: "milk every week",
+            timezone: "America/Los_Angeles",
+            source: "ios",
+            previewItems: [item]
+        )
+
+        let body = try jsonObject(APIJSON.makeEncoder().encode(request))
+        let items = try XCTUnwrap(body["preview_items"] as? [[String: Any]])
+        XCTAssertEqual(items[0]["list_id"] as? String, "L1")
+        XCTAssertNil(items[0]["section_id"])
+        XCTAssertEqual(items[0]["due_at"] as? String, "2026-12-13T17:00:00Z")
+        XCTAssertEqual(items[0]["recurrence"] as? String, "weekly")
+        XCTAssertEqual(items[0]["priority"] as? Int, 2)
+    }
+
     func testSnoozeBodies() throws {
         let minutes = try jsonObject(APIJSON.makeEncoder().encode(SnoozeRequest.oneHour))
         XCTAssertEqual(minutes, ["minutes": 60])

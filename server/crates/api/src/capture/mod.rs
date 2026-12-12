@@ -24,7 +24,7 @@ use chrono_tz::Tz;
 use serde::Deserialize;
 use sqlx::SqlitePool;
 
-use dane_tasks_shared::{CaptureRequest, CaptureResponse, Recurrence};
+use dane_tasks_shared::{CapturePreviewResponse, CaptureRequest, CaptureResponse, Recurrence};
 
 use crate::error::{ApiError, ErrorChain};
 use crate::store::{self, StoreError};
@@ -136,6 +136,9 @@ pub(crate) enum CaptureError {
     #[error("text must not be empty")]
     EmptyText,
 
+    #[error("{0}")]
+    InvalidPreview(&'static str),
+
     #[error(transparent)]
     Store(#[from] StoreError),
 }
@@ -150,6 +153,7 @@ impl From<CaptureError> for ApiError {
     fn from(error: CaptureError) -> Self {
         match error {
             CaptureError::EmptyText => Self::invalid_request("text must not be empty"),
+            CaptureError::InvalidPreview(message) => Self::invalid_request(message),
             CaptureError::Store(error) => error.into(),
         }
     }
@@ -177,43 +181,45 @@ pub(crate) async fn run(
     }
     let timezone = timezone(request.timezone.as_deref(), default_timezone);
     let source = request.source.as_deref().unwrap_or("unknown");
+    let preview_items = request.preview_items;
+    let raw_input = request.text.as_str();
 
     // The LLM call can take seconds, so it runs before the write transaction starts.
-    let input = ParseInput {
-        text: text.to_owned(),
-        now: Utc::now().with_timezone(&timezone),
-        lists: list_context(db).await?,
+    let now = Utc::now().with_timezone(&timezone);
+    let parsed = if preview_items.is_none() {
+        let input = ParseInput {
+            text: text.to_owned(),
+            now,
+            lists: list_context(db).await?,
+        };
+        Some(parser.parse(&input).await)
+    } else {
+        None
     };
-    let parsed = parser.parse(&input).await;
 
     // Lists are read again inside the transaction, so an item can never point to a list or
     // section that was deleted while the LLM was working.
     let mut tx = store::begin_write(db).await?;
     let inbox = store::lists::inbox(&mut tx).await?;
-    let (new_items, warning) = match parsed {
-        Ok(parsed) => {
-            let lists = store::lists::all(&mut tx).await?;
-            let sections = store::sections::all(&mut tx).await?;
-            let places = place::Places::new(&inbox.id, &lists, &sections);
-            let items = place::new_items(parsed, &places, input.now, &request.text);
-            if items.is_empty() {
-                tracing::warn!(source, "LLM found no items; saving the text to Inbox");
-                let item = place::fallback(&request.text, inbox.id, input.now);
-                (vec![item], Some(NO_ITEMS_WARNING.to_owned()))
-            } else {
-                (items, None)
-            }
-        }
-        Err(error) => {
-            tracing::warn!(
-                source,
-                error = %ErrorChain(&error),
-                "capture parsing failed; saving the text to Inbox"
-            );
-            let item = place::fallback(&request.text, inbox.id, input.now);
-            let warning = format!("{error}; saved the text to Inbox as one item");
-            (vec![item], Some(warning))
-        }
+    let lists = store::lists::all(&mut tx).await?;
+    let sections = store::sections::all(&mut tx).await?;
+    let places = place::Places::new(&inbox.id, &lists, &sections);
+    let (new_items, warning) = if let Some(preview_items) = preview_items {
+        (
+            places
+                .from_preview(preview_items, timezone, raw_input)
+                .map_err(CaptureError::InvalidPreview)?,
+            None,
+        )
+    } else {
+        parsed_items(
+            parsed.expect("capture parsing runs unless preview items were supplied"),
+            &places,
+            now,
+            raw_input,
+            source,
+            false,
+        )
     };
 
     let mut items = Vec::with_capacity(new_items.len());
@@ -229,6 +235,83 @@ pub(crate) async fn run(
         "captured"
     );
     Ok(CaptureResponse { items, warning })
+}
+
+/// Parses and places items without saving them, for the optional iOS review flow.
+pub(crate) async fn preview(
+    db: &SqlitePool,
+    parser: &dyn CaptureParser,
+    default_timezone: Tz,
+    request: CaptureRequest,
+) -> Result<CapturePreviewResponse, CaptureError> {
+    let text = request.text.trim();
+    if text.is_empty() {
+        return Err(CaptureError::EmptyText);
+    }
+    let timezone = timezone(request.timezone.as_deref(), default_timezone);
+    let source = request.source.as_deref().unwrap_or("unknown");
+    let now = Utc::now().with_timezone(&timezone);
+    let input = ParseInput {
+        text: text.to_owned(),
+        now,
+        lists: list_context(db).await?,
+    };
+    let parsed = parser.parse(&input).await;
+
+    let mut tx = db.begin().await?;
+    let inbox = store::lists::inbox(&mut tx).await?;
+    let lists = store::lists::all(&mut tx).await?;
+    let sections = store::sections::all(&mut tx).await?;
+    let places = place::Places::new(&inbox.id, &lists, &sections);
+    let (items, warning) = parsed_items(parsed, &places, now, &request.text, source, true);
+    tx.commit().await?;
+
+    Ok(CapturePreviewResponse {
+        items: place::preview_items(items),
+        warning,
+    })
+}
+
+fn parsed_items(
+    parsed: Result<Vec<ParsedItem>, ParseError>,
+    places: &place::Places<'_>,
+    now: DateTime<Tz>,
+    raw_input: &str,
+    source: &str,
+    is_preview: bool,
+) -> (Vec<store::items::NewItem>, Option<String>) {
+    match parsed {
+        Ok(parsed) => {
+            let items = place::new_items(parsed, places, now, raw_input);
+            if items.is_empty() {
+                tracing::warn!(source, "LLM found no items; saving the text to Inbox");
+                (
+                    vec![place::fallback(raw_input, places.inbox_id(), now)],
+                    Some(if is_preview {
+                        "LLM found no items; saving will keep the text as one Inbox item".to_owned()
+                    } else {
+                        NO_ITEMS_WARNING.to_owned()
+                    }),
+                )
+            } else {
+                (items, None)
+            }
+        }
+        Err(error) => {
+            tracing::warn!(
+                source,
+                error = %ErrorChain(&error),
+                "capture parsing failed; saving the text to Inbox"
+            );
+            let item = place::fallback(raw_input, places.inbox_id(), now);
+            let warning = if is_preview {
+                format!("{error}; saving will keep the text as one Inbox item")
+            } else {
+                format!("{error}; saved the text to Inbox as one item")
+            };
+            (vec![item], Some(warning))
+        }
+    }
 }
 
 /// Uses the request's time zone, or `default` when it is missing or not a valid IANA name.
@@ -336,6 +419,7 @@ mod tests {
             text: text.to_owned(),
             timezone: timezone.map(str::to_owned),
             source: Some("test".to_owned()),
+            preview_items: None,
         }
     }
 

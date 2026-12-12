@@ -76,6 +76,7 @@ async fn webhook(
         text: email_text(&email.subject, &email.body),
         timezone: None,
         source: Some("email".to_owned()),
+        preview_items: None,
     };
     let response = capture::run(
         &state.db,

@@ -126,6 +126,7 @@ async fn capture(context: &Context, text: &str, out: &mut impl Write) -> anyhow:
             text: text.to_owned(),
             timezone: Some(context.config.timezone.name().to_owned()),
             source: Some(CAPTURE_SOURCE.to_owned()),
+            preview_items: None,
         })
         .await?;
 

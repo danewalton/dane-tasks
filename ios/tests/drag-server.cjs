@@ -125,6 +125,20 @@ http.createServer(async (req, res) => {
   if (req.url === "/inspect") return reply(200, { ...state, patches, reads });
   if (req.headers.authorization !== "Bearer ios-drag-test") return reply(401, { error: { code: "unauthorized", message: "Test token required" } });
   if (req.method === "GET" && req.url.startsWith("/api/state")) { reads++; return reply(200, state); }
+  if (req.method === "GET" && new URL(req.url, "http://localhost").pathname === "/api/items") {
+    const query = new URL(req.url, "http://localhost").searchParams.get("q")?.toLowerCase() || "";
+    const items = state.items.filter(item => `${item.title} ${item.notes}`.toLowerCase().includes(query));
+    return reply(200, { items });
+  }
+  if (req.method === "POST" && req.url === "/api/capture/preview") {
+    return reply(200, {
+      items: [{
+        list_id: "work", section_id: null, title: "Reviewed task", notes: "",
+        due_at: "2026-12-13T17:00:00Z", remind_at: null, recurrence: null, priority: 0,
+      }],
+      warning: null,
+    });
+  }
   const checklist = req.url.match(/^\/api\/items\/([^/]+)\/subtasks(?:\/([^/]+))?$/);
   if (checklist) {
     const [, parent, id] = checklist;
@@ -159,6 +173,19 @@ http.createServer(async (req, res) => {
     return reply(201, record);
   }
   if (req.method === "POST" && req.url === "/api/capture") {
+    if (Array.isArray(body.preview_items)) {
+      const records = body.preview_items.map((item, index) => ({
+        id: `captured-${state.items.length + index}`,
+        list_id: item.list_id, section_id: item.section_id ?? null,
+        title: item.title, notes: item.notes ?? "", raw_input: body.text,
+        due_at: item.due_at ?? null, remind_at: item.remind_at ?? null,
+        recurrence: item.recurrence ?? null, priority: item.priority ?? 0,
+        sort_order: state.items.length + index, completed_at: null, notified_at: null,
+        created_at: time, updated_at: time,
+      }));
+      state.items.push(...records);
+      return reply(201, { items: records, warning: null });
+    }
     const record = { id: `captured-${state.items.length}`, title: body.text, list_id: "inbox", section_id: null, notes: "", raw_input: body.text, due_at: null, remind_at: null, priority: 0, sort_order: 0, completed_at: null, notified_at: null, created_at: time, updated_at: time };
     state.items.push(record);
     return reply(200, { items: [record], warning: null });

@@ -41,6 +41,9 @@ struct InboxContentView: View {
     @State private var isAddingItem = false
     @State private var editingTitle: TaskItem?
     @State private var choosingDestination: TaskItem?
+    @State private var choosingBulkDestination: BulkMoveRoute?
+    @State private var isSelecting = false
+    @State private var selectedItemIDs: Set<String> = []
 
     var body: some View {
         let items = inboxItems
@@ -48,9 +51,10 @@ struct InboxContentView: View {
         OrganizationList(
             rows: items,
             makeRows: { inboxItems },
-            source: { $0.isPlaceholder ? nil : OrganizationDrag(kind: .task, id: $0.id) },
+            source: { isSelecting || $0.isPlaceholder ? nil : OrganizationDrag(kind: .task, id: $0.id) },
             resolve: { dragged, index, location, size in
-                guard dragged.kind == .task, let item = store.state.item(id: dragged.id) else { return nil }
+                guard !isSelecting, dragged.kind == .task,
+                      let item = store.state.item(id: dragged.id) else { return nil }
                 return TaskDropResolver.resolve(
                     rows: rows, draggingID: item.id, draggingCompleted: item.isCompleted, over: index,
                     zone: DropZone.at(y: location.y, height: size.height, allowsMiddle: false)
@@ -60,10 +64,14 @@ struct InboxContentView: View {
             perform: perform,
             swipeActions: { OrganizationSwipeActions.task($0, leading: $1, store: store) }
         ) { item in
-            ItemRowView(item: item, usesNativeDrag: true, triage: TriageActions(
-                editTitle: { editingTitle = $0 },
-                chooseDestination: { choosingDestination = $0 }
-            ))
+            if isSelecting {
+                selectionRow(item)
+            } else {
+                ItemRowView(item: item, usesNativeDrag: true, triage: TriageActions(
+                    editTitle: { editingTitle = $0 },
+                    chooseDestination: { choosingDestination = $0 }
+                ))
+            }
         }
         .overlay {
             if items.isEmpty {
@@ -72,13 +80,30 @@ struct InboxContentView: View {
         }
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
-                Menu {
-                    Button("Add Item", systemImage: "plus") { isAddingItem = true }
-                    Toggle(isOn: $showsCompleted) {
-                        Label("Show Completed", systemImage: "checkmark.circle")
+                if isSelecting {
+                    HStack {
+                        Button("Cancel") {
+                            isSelecting = false
+                            selectedItemIDs.removeAll()
+                        }
+                        Button("Move \(selectedItemIDs.count)") {
+                            choosingBulkDestination = BulkMoveRoute(
+                                ids: items.filter { selectedItemIDs.contains($0.id) }.map(\.id)
+                            )
+                        }
+                        .disabled(selectedItemIDs.isEmpty)
                     }
-                } label: {
-                    Image(systemName: "ellipsis.circle")
+                } else {
+                    Menu {
+                        Button("Add Item", systemImage: "plus") { isAddingItem = true }
+                        Button("Select Tasks", systemImage: "checkmark.circle") { isSelecting = true }
+                            .disabled(items.isEmpty)
+                        Toggle(isOn: $showsCompleted) {
+                            Label("Show Completed", systemImage: "checkmark.circle")
+                        }
+                    } label: {
+                        Image(systemName: "ellipsis.circle")
+                    }
                 }
             }
         }
@@ -89,16 +114,60 @@ struct InboxContentView: View {
         .sheet(item: $choosingDestination) { item in
             DestinationPickerSheet(item: item)
         }
+        .sheet(item: $choosingBulkDestination) { route in
+            DestinationPickerSheet(itemIDs: route.ids)
+        }
+        .onChange(of: items.map(\.id)) { _, visibleIDs in
+            selectedItemIDs.formIntersection(Set(visibleIDs))
+        }
     }
 
     private var inboxItems: [TaskItem] {
         store.state.inboxItems(includeCompleted: showsCompleted)
     }
 
+    private func selectionRow(_ item: TaskItem) -> some View {
+        Button {
+            guard !item.isPlaceholder else { return }
+            if selectedItemIDs.contains(item.id) {
+                selectedItemIDs.remove(item.id)
+            } else {
+                selectedItemIDs.insert(item.id)
+            }
+        } label: {
+            HStack(spacing: 12) {
+                Image(systemName: selectedItemIDs.contains(item.id) ? "checkmark.circle.fill" : "circle")
+                    .font(.title3)
+                    .foregroundStyle(selectedItemIDs.contains(item.id) ? Color.accentColor : Color.secondary)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(item.title)
+                        .font(.body)
+                        .strikethrough(item.isCompleted)
+                        .foregroundStyle(.primary)
+                    if let dueAt = item.dueAt {
+                        MetaLabel(text: BadgeText.string(for: dueAt), systemImage: "calendar")
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(item.isPlaceholder)
+        .accessibilityLabel(item.title)
+        .accessibilityHint("Select for a bulk move")
+        .accessibilityAddTraits(selectedItemIDs.contains(item.id) ? .isSelected : [])
+    }
+
     private func perform(_ payload: OrganizationDrag, _ drop: TaskDrop) -> OrganizeOutcome {
         guard let inboxID = store.state.inbox?.id, case .insert(_, let before) = drop.action,
               payload.kind == .task else { return .rejected }
         return store.beginMove(itemID: payload.id, toList: inboxID, section: nil, before: before)
+    }
+
+    private struct BulkMoveRoute: Identifiable {
+        let ids: [String]
+        var id: String { ids.joined(separator: ",") }
     }
 
     private func addItem(_ title: String, recurrence: TaskRecurrence?) async -> Bool {
@@ -180,10 +249,21 @@ struct DestinationPickerSheet: View {
     @Environment(TaskStore.self) private var store
     @Environment(\.dismiss) private var dismiss
 
-    let item: TaskItem
+    private let totalCount: Int
+    @State private var remainingItemIDs: [String]
 
     @State private var isSaving = false
     @State private var errorMessage: String?
+
+    init(item: TaskItem) {
+        totalCount = 1
+        _remainingItemIDs = State(initialValue: [item.id])
+    }
+
+    init(itemIDs: [String]) {
+        totalCount = itemIDs.count
+        _remainingItemIDs = State(initialValue: itemIDs)
+    }
 
     var body: some View {
         NavigationStack {
@@ -265,12 +345,23 @@ struct DestinationPickerSheet: View {
         isSaving = true
         errorMessage = nil
         Task {
-            let error = await store.moveToDestination(itemID: item.id, listID: listID, sectionID: sectionID)
+            var failed: [(String, String)] = []
+            let attemptedIDs = remainingItemIDs
+            for itemID in attemptedIDs {
+                if let error = await store.moveToDestination(itemID: itemID, listID: listID, sectionID: sectionID) {
+                    failed.append((itemID, error))
+                }
+            }
             isSaving = false
-            if let error {
-                errorMessage = error
-            } else {
+            remainingItemIDs = failed.map(\.0)
+            if failed.isEmpty {
                 dismiss()
+            } else {
+                let movedCount = totalCount - remainingItemIDs.count
+                let detail = failed.first?.1 ?? "Try again."
+                errorMessage = movedCount == 0
+                    ? "Could not move the selected task\(totalCount == 1 ? "" : "s"): \(detail)"
+                    : "Moved \(movedCount) of \(totalCount). Could not move the rest: \(detail)"
             }
         }
     }

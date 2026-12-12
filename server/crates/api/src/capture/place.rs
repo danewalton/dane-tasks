@@ -7,7 +7,9 @@
 use chrono::{DateTime, NaiveDate, NaiveDateTime, NaiveTime, TimeZone as _, Utc};
 use chrono_tz::Tz;
 
-use dane_tasks_shared::{List, ListId, Priority, Section, SectionId, Timestamp};
+use dane_tasks_shared::{
+    CapturePreviewItem, List, ListId, Priority, Section, SectionId, Timestamp,
+};
 
 use super::ParsedItem;
 use super::cadence::Phrase;
@@ -38,6 +40,10 @@ impl<'a> Places<'a> {
         }
     }
 
+    pub(super) fn inbox_id(&self) -> ListId {
+        self.inbox.clone()
+    }
+
     /// Finds the list and section by name, ignoring case.
     ///
     /// An unknown or missing list means the Inbox with no section. A section is used only
@@ -55,6 +61,49 @@ impl<'a> Places<'a> {
                 .find(|section| section.list_id == list.id && same_name(&section.name, name))
         });
         (list.id.clone(), section.map(|section| section.id.clone()))
+    }
+
+    /// Validates reviewed item destinations against the current database snapshot.
+    pub(super) fn from_preview(
+        &self,
+        items: Vec<CapturePreviewItem>,
+        timezone: Tz,
+        raw_input: &str,
+    ) -> Result<Vec<NewItem>, &'static str> {
+        if items.is_empty() || items.len() > MAX_ITEMS {
+            return Err("preview must contain between 1 and 20 items");
+        }
+
+        items
+            .into_iter()
+            .map(|item| {
+                let Some(list) = self.lists.iter().find(|list| list.id == item.list_id) else {
+                    return Err("preview refers to an unknown list");
+                };
+                if let Some(section_id) = &item.section_id
+                    && !self
+                        .sections
+                        .iter()
+                        .any(|section| section.id == *section_id && section.list_id == list.id)
+                {
+                    return Err("preview section does not belong to its list");
+                }
+                let Some(title) = clean_title(&item.title) else {
+                    return Err("preview item title must not be empty");
+                };
+                Ok(NewItem {
+                    list_id: list.id.clone(),
+                    section_id: item.section_id,
+                    title,
+                    notes: truncate(item.notes.trim(), MAX_NOTES_CHARS).to_owned(),
+                    raw_input: Some(raw_input.to_owned()),
+                    due_at: item.due_at,
+                    remind_at: item.remind_at,
+                    recurrence: item.recurrence.map(|rule| (rule, timezone)),
+                    priority: item.priority,
+                })
+            })
+            .collect()
     }
 }
 
@@ -143,6 +192,22 @@ pub(super) fn fallback(raw_input: &str, inbox: ListId, now: DateTime<Tz>) -> New
         recurrence: phrase.map(|p| (p.rule, now.timezone())),
         priority: Priority::NONE,
     }
+}
+
+pub(super) fn preview_items(items: Vec<NewItem>) -> Vec<CapturePreviewItem> {
+    items
+        .into_iter()
+        .map(|item| CapturePreviewItem {
+            list_id: item.list_id,
+            section_id: item.section_id,
+            title: item.title,
+            notes: item.notes,
+            due_at: item.due_at,
+            remind_at: item.remind_at,
+            recurrence: item.recurrence.map(|(rule, _)| rule),
+            priority: item.priority,
+        })
+        .collect()
 }
 
 /// Joins whitespace (including line breaks) into single spaces and cuts the length.

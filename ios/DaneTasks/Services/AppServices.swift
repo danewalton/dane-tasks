@@ -10,6 +10,12 @@ enum AppTab: Hashable {
 
 struct ItemRoute: Identifiable, Hashable {
     let id: String
+    let initialItem: TaskItem?
+
+    init(id: String, initialItem: TaskItem? = nil) {
+        self.id = id
+        self.initialItem = initialItem
+    }
 }
 
 struct ListRoute: Hashable {

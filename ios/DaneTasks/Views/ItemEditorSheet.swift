@@ -13,6 +13,7 @@ struct ItemEditorSheet: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     let itemID: String
+    private let initialItem: TaskItem?
 
     @State private var original: TaskItem?
     @State private var draft: TaskItem?
@@ -21,6 +22,11 @@ struct ItemEditorSheet: View {
     @State private var isConfirmingDelete = false
     @State private var isConfirmingDiscard = false
     @FocusState private var focus: TaskDetailField?
+
+    init(itemID: String, initialItem: TaskItem? = nil) {
+        self.itemID = itemID
+        self.initialItem = initialItem
+    }
 
     private var isWriting: Bool { isSaving || checklist?.isSaving == true }
 
@@ -83,6 +89,7 @@ struct ItemEditorSheet: View {
                     .font(.title3.weight(.semibold))
                     .lineLimit(1...4)
                     .focused($focus, equals: .title)
+                    .accessibilityLabel("Title")
                     .submitLabel(.next)
                     .onSubmit { focus = .notes }
                 TextField("Notes", text: item.notes, axis: .vertical)
@@ -265,7 +272,7 @@ struct ItemEditorSheet: View {
     }
 
     private func loadIfNeeded() {
-        guard draft == nil, let item = store.state.item(id: itemID) else { return }
+        guard draft == nil, let item = store.state.item(id: itemID) ?? initialItem else { return }
         original = item
         draft = item
         if !item.isPlaceholder {
@@ -280,7 +287,7 @@ struct ItemEditorSheet: View {
         Task {
             defer { isSaving = false }
             if let update = ItemUpdate(from: original, to: draft),
-               !(await store.updateItem(id: itemID, update)) { return }
+               !(await store.updateItem(id: itemID, update, knownItem: original)) { return }
             Haptics.success()
             dismiss()
             if togglingCompletion {

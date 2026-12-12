@@ -16,12 +16,64 @@ public struct CaptureRequest: Codable, Hashable, Sendable {
     public var timezone: String
     /// Where the text came from: `ios`, `cli`, and so on.
     public var source: String
+    /// Items returned by the optional preview flow. Nil keeps standard capture behavior.
+    public var previewItems: [CapturePreviewItem]?
 
-    public init(text: String, timezone: String, source: String) {
+    public init(text: String, timezone: String, source: String, previewItems: [CapturePreviewItem]? = nil) {
         self.text = text
         self.timezone = timezone
         self.source = source
+        self.previewItems = previewItems
     }
+
+    enum CodingKeys: String, CodingKey {
+        case text, timezone, source
+        case previewItems = "preview_items"
+    }
+}
+
+public struct CapturePreviewItem: Codable, Hashable, Sendable {
+    public var listID: String
+    public var sectionID: String?
+    public var title: String
+    public var notes: String
+    public var dueAt: Date?
+    public var remindAt: Date?
+    public var recurrence: TaskRecurrence?
+    public var priority: Int
+
+    public init(
+        listID: String,
+        sectionID: String?,
+        title: String,
+        notes: String,
+        dueAt: Date?,
+        remindAt: Date?,
+        recurrence: TaskRecurrence?,
+        priority: Int
+    ) {
+        self.listID = listID
+        self.sectionID = sectionID
+        self.title = title
+        self.notes = notes
+        self.dueAt = dueAt
+        self.remindAt = remindAt
+        self.recurrence = recurrence
+        self.priority = priority
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case title, notes, recurrence, priority
+        case listID = "list_id"
+        case sectionID = "section_id"
+        case dueAt = "due_at"
+        case remindAt = "remind_at"
+    }
+}
+
+public struct CapturePreviewResponse: Codable, Hashable, Sendable {
+    public var items: [CapturePreviewItem]
+    public var warning: String?
 }
 
 public struct CaptureResponse: Codable, Hashable, Sendable {

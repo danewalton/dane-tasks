@@ -54,13 +54,13 @@ struct ListContentView: View {
             resolve: { preview($0, rows: dropRows, index: $1, at: $2, size: $3) },
             label: gapLabel,
             perform: perform,
-            hidesSeparatorBetween: { current, next in
-                if case .item = current.content, case .section = next.content { return true }
-                return false
-            },
             swipeActions: { row, leading in
                 guard case .item(let item) = row.content else { return nil }
                 return OrganizationSwipeActions.task(item, leading: leading, store: store)
+            },
+            hidesSeparatorBetween: { current, next in
+                if case .item = current.content, case .section = next.content { return true }
+                return false
             },
             canSpringLoad: { row in
                 if case .section = row.content { return isCollapsed(row.id) }

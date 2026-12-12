@@ -10,9 +10,18 @@ struct QuickCaptureSheet: View {
 
     @State private var text = ""
     @State private var isSending = false
+    @State private var isPreviewing = false
     @State private var outcome: CaptureOutcome?
+    @State private var preview: CapturePreviewResponse?
+    @State private var previewItems: [PreviewItemDraft] = []
+    @State private var previewError: String?
     @State private var isUndone = false
     @FocusState private var isFocused: Bool
+
+    private struct PreviewItemDraft: Identifiable {
+        let id = UUID()
+        var item: CapturePreviewItem
+    }
 
     private static let examples = [
         "Buy milk tomorrow at 5pm",
@@ -36,6 +45,8 @@ struct QuickCaptureSheet: View {
 
                     if let outcome {
                         result(outcome)
+                    } else if let preview {
+                        capturePreview(preview)
                     } else if trimmed.isEmpty {
                         examples
                     }
@@ -54,12 +65,12 @@ struct QuickCaptureSheet: View {
                     Button(outcome == nil ? "Cancel" : "Done") { dismiss() }
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    if isSending {
+                    if isSending || isPreviewing {
                         ProgressView()
                     } else {
-                        Button("Add") { send() }
+                        Button(preview == nil ? "Add" : "Save") { send() }
                             .fontWeight(.semibold)
-                            .disabled(trimmed.isEmpty)
+                            .disabled(trimmed.isEmpty || (preview != nil && previewItems.isEmpty))
                     }
                 }
             }
@@ -95,7 +106,102 @@ struct QuickCaptureSheet: View {
                 .font(.footnote)
                 .foregroundStyle(.secondary)
                 .padding(.horizontal, 4)
+
+            if outcome == nil {
+                Button {
+                    previewCapture()
+                } label: {
+                    Label("Preview before adding", systemImage: "calendar.badge.clock")
+                        .font(.subheadline.weight(.medium))
+                }
+                .disabled(trimmed.isEmpty || isSending || isPreviewing)
+            }
+            if let previewError {
+                Text(previewError)
+                    .font(.footnote)
+                    .foregroundStyle(.red)
+            }
         }
+        .onChange(of: text) { _, _ in
+            preview = nil
+            previewItems = []
+            previewError = nil
+        }
+    }
+
+    private func capturePreview(_ response: CapturePreviewResponse) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Label("Review before adding", systemImage: "eye")
+                .font(.headline)
+            Text("Check the dates, then tap Save. The regular Add button skips this review.")
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+            if let warning = response.warning {
+                Label(warning, systemImage: "exclamationmark.triangle.fill")
+                    .font(.subheadline)
+                    .foregroundStyle(.orange)
+            }
+            ForEach(previewItems) { item in
+                previewItem(item)
+            }
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .fill(Color(.secondarySystemGroupedBackground))
+        )
+    }
+
+    private func previewItem(_ draft: PreviewItemDraft) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if let index = previewItems.firstIndex(where: { $0.id == draft.id }), index > 0 {
+                Divider()
+            }
+            Text(draft.item.title)
+                .font(.body.weight(.medium))
+            Text(placeName(for: draft.item))
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+            Toggle("Due date", isOn: Binding(
+                get: { previewDraft(id: draft.id)?.dueAt != nil },
+                set: { enabled in
+                    updatePreviewDraft(id: draft.id) {
+                        $0.dueAt = enabled ? QuickDate.today.date(from: nil, now: Date()) : nil
+                    }
+                }
+            ))
+            if let dueAt = previewDraft(id: draft.id)?.dueAt {
+                DatePicker("Due", selection: Binding(
+                    get: { previewDraft(id: draft.id)?.dueAt ?? dueAt },
+                    set: { value in updatePreviewDraft(id: draft.id) { $0.dueAt = value } }
+                ), displayedComponents: [.date, .hourAndMinute])
+            }
+            Toggle("Reminder", isOn: Binding(
+                get: { previewDraft(id: draft.id)?.remindAt != nil },
+                set: { enabled in
+                    updatePreviewDraft(id: draft.id) {
+                        $0.remindAt = enabled ? QuickDate.today.date(from: nil, now: Date()) : nil
+                    }
+                }
+            ))
+            if let remindAt = previewDraft(id: draft.id)?.remindAt {
+                DatePicker("Remind", selection: Binding(
+                    get: { previewDraft(id: draft.id)?.remindAt ?? remindAt },
+                    set: { value in updatePreviewDraft(id: draft.id) { $0.remindAt = value } }
+                ), displayedComponents: [.date, .hourAndMinute])
+            }
+        }
+        .font(.subheadline)
+    }
+
+    private func previewDraft(id: UUID) -> CapturePreviewItem? {
+        previewItems.first { $0.id == id }?.item
+    }
+
+    private func updatePreviewDraft(id: UUID, _ update: (inout CapturePreviewItem) -> Void) {
+        guard let index = previewItems.firstIndex(where: { $0.id == id }) else { return }
+        update(&previewItems[index].item)
     }
 
     private var examples: some View {
@@ -235,17 +341,50 @@ struct QuickCaptureSheet: View {
         return "\(listName) / \(section.name)"
     }
 
+    private func placeName(for item: CapturePreviewItem) -> String {
+        let listName = store.state.list(id: item.listID)?.name ?? "Inbox"
+        guard let sectionID = item.sectionID, let section = store.state.section(id: sectionID) else { return listName }
+        return "\(listName) / \(section.name)"
+    }
+
     // MARK: - Sending
+
+    private func previewCapture() {
+        guard !trimmed.isEmpty, !isSending, !isPreviewing else { return }
+        isPreviewing = true
+        previewError = nil
+        Task { @MainActor in
+            defer { isPreviewing = false }
+            do {
+                let response = try await store.previewCapture(
+                    text: text,
+                    timeZone: TimeZone.current.identifier
+                )
+                previewItems = response.items.map { PreviewItemDraft(item: $0) }
+                preview = response
+            } catch {
+                previewError = error.localizedDescription
+            }
+        }
+    }
 
     private func send() {
         let input = text
         guard !trimmed.isEmpty, !isSending else { return }
+        let reviewedItems = preview == nil ? nil : previewItems.map(\.item)
         isSending = true
         Task { @MainActor in
-            let result = await store.capture(text: input, timeZone: TimeZone.current.identifier, source: "ios")
+            let result = await store.capture(
+                text: input,
+                timeZone: TimeZone.current.identifier,
+                source: "ios",
+                previewItems: reviewedItems
+            )
             isSending = false
             isUndone = false
             outcome = result
+            preview = nil
+            previewItems = []
             if case .failed = result {
                 // Keep what was typed so nothing is lost.
                 Haptics.error()

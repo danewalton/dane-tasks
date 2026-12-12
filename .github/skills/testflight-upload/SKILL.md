@@ -36,5 +36,6 @@ The script prints the end of the failing step's log and the full log path. Read 
 
 - `the login keychain is locked`: unattended uploads aren't set up. Ask the user to do the one-time setup in [Unattended uploads](../../../ios/README.md#unattended-uploads), or to run `ios/scripts/testflight-remote.sh` in their own terminal and type the password. Agents can't run the setup: it needs the user's certificate export and API key. Never ask for a password or pass one on the command line.
 - `errSecInternalComponent` or "no signing certificate" in unattended mode: the signing keychain is missing a certificate. Ask the user to run the setup again with a `.p12` holding both the Apple Development and Apple Distribution certificates.
+- "Provisioning profile doesn't include signing certificate" during export: use the installed App Store Connect profiles that include the imported Apple Distribution certificate. Set all three names in the build checkout's `Signing.local.xcconfig` as shown in [Use your own App Store profiles](../../../ios/README.md#use-your-own-app-store-profiles).
 - Account or provisioning errors: ask the user to check the App ID exists in App Store Connect, and that the API key has the App Manager or Admin role (or, without unattended setup, that Xcode is signed in).
 - "bundle version must be higher": pass a higher `--build`.

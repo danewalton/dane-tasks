@@ -74,6 +74,28 @@ final class TaskStoreTests: XCTestCase {
         XCTAssertNil(store.syncError)
     }
 
+    func testSearchResultCanBeEditedWhenItIsNotInCachedState() async throws {
+        let item = try XCTUnwrap(Fixture.state().item(id: Fixture.milkID))
+        var state = try Fixture.state()
+        state.items.removeAll { $0.id == item.id }
+        let now = self.now
+        let server = MockServer { request in
+            XCTAssertEqual(request.httpMethod, "PATCH")
+            XCTAssertEqual(request.url?.path, "/api/items/\(item.id)")
+            return Respond.json(edited(item) { $0.title = "Updated milk"; $0.updatedAt = now })
+        }
+        let (store, _) = try makeStore(server, state: state)
+
+        let saved = await store.updateItem(
+            id: item.id,
+            ItemUpdate(title: "Updated milk"),
+            knownItem: item
+        )
+
+        XCTAssertTrue(saved)
+        XCTAssertEqual(store.state.item(id: item.id)?.title, "Updated milk")
+    }
+
     func testCompleteShowsAtOnceThenTakesServerObject() async throws {
         let gate = Gate()
         let serverTime = date("2026-12-09T20:00:07Z")

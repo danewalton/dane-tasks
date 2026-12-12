@@ -31,8 +31,9 @@ ssh -o BatchMode=yes -o ConnectTimeout=10 mac 'xcodebuild -version'
 - Read failures, fix them locally, sync, and rerun. Report the exact commands,
   results, and source/worktree tested. Simulator checks do not verify physical
   device behavior, APNs delivery, or TestFlight.
-- Do not change global Xcode selection, install software, alter keychains or
-  Apple account settings, or request/print credentials without explicit approval.
+- Get approval before changing global Xcode selection, installing software, or
+  altering keychains or Apple account settings. Never print credentials or put
+  them in source.
 - `ios/scripts/testflight-remote.sh` is for requested releases, not routine
   validation: it transfers committed HEAD and invokes the Mac's TestFlight
   script. Do not upload a build unless asked.

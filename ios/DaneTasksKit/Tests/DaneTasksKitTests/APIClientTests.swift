@@ -90,6 +90,51 @@ final class APIClientTests: XCTestCase {
         ])
     }
 
+    func testCapturePreviewAndReviewedItemsUseSeparateRequests() async throws {
+        let previewItem = CapturePreviewItem(
+            listID: "L1",
+            sectionID: "S1",
+            title: "Review plan",
+            notes: "",
+            dueAt: date("2026-12-13T17:00:00Z"),
+            remindAt: nil,
+            recurrence: nil,
+            priority: 2
+        )
+        let created = try XCTUnwrap(Fixture.state().item(id: Fixture.milkID))
+        let server = MockServer { request in
+            if request.url?.path == "/api/capture/preview" {
+                return Respond.json(CapturePreviewResponse(items: [previewItem], warning: nil))
+            }
+            return (201, try APIJSON.makeEncoder().encode(CaptureResponse(items: [created])))
+        }
+        let captureRequest = CaptureRequest(
+            text: "Review plan tomorrow",
+            timezone: "America/Los_Angeles",
+            source: "ios"
+        )
+
+        let preview = try await server.client.previewCapture(captureRequest)
+        XCTAssertEqual(preview.items, [previewItem])
+        _ = try await server.client.capture(
+            CaptureRequest(
+                text: captureRequest.text,
+                timezone: captureRequest.timezone,
+                source: captureRequest.source,
+                previewItems: preview.items
+            )
+        )
+
+        XCTAssertEqual(server.calls, ["POST /api/capture/preview", "POST /api/capture"])
+        let body = try bodyObject(server.requests[1])
+        let reviewedItems = try XCTUnwrap(body["preview_items"] as? [[String: Any]])
+        XCTAssertEqual(reviewedItems.count, 1)
+        XCTAssertEqual(reviewedItems[0]["title"] as? String, "Review plan")
+        XCTAssertEqual(reviewedItems[0]["list_id"] as? String, "L1")
+        XCTAssertEqual(reviewedItems[0]["section_id"] as? String, "S1")
+        XCTAssertEqual(reviewedItems[0]["due_at"] as? String, "2026-12-13T17:00:00Z")
+    }
+
     func testCompleteAndSnoozePaths() async throws {
         let item = try XCTUnwrap(Fixture.state().item(id: Fixture.dentistID))
         let server = MockServer { _ in Respond.json(item) }

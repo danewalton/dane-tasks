@@ -30,7 +30,7 @@ struct RootTabView: View {
             QuickCaptureSheet()
         }
         .sheet(item: $router.editingItem) { route in
-            ItemEditorSheet(itemID: route.id)
+            ItemEditorSheet(itemID: route.id, initialItem: route.initialItem)
         }
         .storeAlert()
         .onOpenURL { url in

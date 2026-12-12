@@ -147,6 +147,7 @@ public protocol TasksAPI: Sendable {
     func fetchState(includeCompletedSince: Date?) async throws -> AppState
     func searchItems(query: String) async throws -> ItemSearchResponse
     func capture(_ body: CaptureRequest) async throws -> CaptureResponse
+    func previewCapture(_ body: CaptureRequest) async throws -> CapturePreviewResponse
 
     func createFolder(_ body: NewFolder) async throws -> TaskFolder
     func updateFolder(id: String, _ body: FolderUpdate) async throws -> TaskFolder
@@ -210,6 +211,10 @@ public struct APIClient: TasksAPI {
 
     public func capture(_ body: CaptureRequest) async throws -> CaptureResponse {
         try await call("POST", ["api", "capture"], body: body)
+    }
+
+    public func previewCapture(_ body: CaptureRequest) async throws -> CapturePreviewResponse {
+        try await call("POST", ["api", "capture", "preview"], body: body)
     }
 
     public func searchItems(query: String) async throws -> ItemSearchResponse {
