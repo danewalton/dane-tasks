@@ -4,6 +4,7 @@ import SwiftUI
 /// Items of one list: unsectioned items first, then collapsible sections.
 /// Drag a task between rows to place it (an indented gap lands inside a
 /// section), or onto a section or list name to add it at the end there.
+/// Hold over a collapsed section to open it.
 struct ListContentView: View {
     @Environment(TaskStore.self) private var store
 
@@ -32,7 +33,6 @@ struct ListContentView: View {
         case otherLists
         case folder(TaskFolder)
         case otherList(TaskList)
-        case help
     }
 
     private struct Row: Identifiable {
@@ -47,6 +47,7 @@ struct ListContentView: View {
 
         OrganizationList(
             rows: rows,
+            makeRows: { contentRows },
             source: { row in
                 guard case .item(let item) = row.content, !item.isPlaceholder else { return nil }
                 return OrganizationDrag(kind: .task, id: item.id)
@@ -57,6 +58,13 @@ struct ListContentView: View {
             swipeActions: { row, leading in
                 guard case .item(let item) = row.content else { return nil }
                 return OrganizationSwipeActions.task(item, leading: leading, store: store)
+            },
+            canSpringLoad: { row in
+                if case .section = row.content { return isCollapsed(row.id) }
+                return false
+            },
+            springLoad: { row in
+                if case .section(let section) = row.content { toggleCollapsed(section.id) }
             },
             select: { row in
                 switch row.content {
@@ -156,7 +164,6 @@ struct ListContentView: View {
                 }
             }
         }
-        rows.append(Row(content: .help, drop: TaskDropRow(id: "help", kind: .inert)))
         return rows
     }
 
@@ -173,28 +180,29 @@ struct ListContentView: View {
         case .section(let section):
             sectionHeader(section, count: store.state.items(inList: listID, section: section.id).count)
         case .otherLists:
-            HStack {
-                Text("Other Lists")
-                Spacer()
+            HStack(spacing: 10) {
                 Image(systemName: "chevron.right")
+                    .font(.caption.weight(.bold))
                     .rotationEffect(.degrees(showsOtherLists ? 90 : 0))
+                    .animation(.spring(response: 0.3, dampingFraction: 0.75), value: showsOtherLists)
+                    .frame(width: 14)
+                Text("Move Tasks to Another List")
+                    .font(.subheadline.weight(.semibold))
+                Spacer()
             }
+            .foregroundStyle(.secondary)
             .accessibilityElement(children: .combine)
             .accessibilityAddTraits(.isButton)
             .accessibilityAction { showsOtherLists.toggle() }
             .accessibilityHint("Shows other lists you can drag tasks onto")
         case .folder(let folder):
-            Label(folder.name, systemImage: "folder")
+            Label { Text(folder.name) } icon: { FolderIcon(size: 22) }
                 .font(.subheadline.weight(.semibold))
                 .foregroundStyle(.secondary)
         case .otherList(let list):
-            Label { Text(list.name) } icon: { ListIcon(list: list) }
+            Label { Text(list.name) } icon: { ListIcon(list: list, size: 26) }
                 .padding(.leading, store.state.effectiveFolderID(of: list) == nil ? 0 : OrganizationLayout.indent)
                 .accessibilityHint("Drop a task here to move it to the end of this list")
-        case .help:
-            Text("Drag a task between rows to place it, or onto a section or list name to add it at the end. An indented gap lands inside a section.")
-                .font(.footnote)
-                .foregroundStyle(.secondary)
         }
     }
 
@@ -211,15 +219,15 @@ struct ListContentView: View {
         )
     }
 
-    private func perform(_ payload: OrganizationDrag, _ drop: TaskDrop) async {
-        guard payload.kind == .task else { return }
+    private func perform(_ payload: OrganizationDrag, _ drop: TaskDrop) -> OrganizeOutcome {
+        guard payload.kind == .task else { return .rejected }
         switch drop.action {
         case .insert(let sectionID, let before):
-            await store.move(itemID: payload.id, toList: listID, section: sectionID, before: before)
+            return store.beginMove(itemID: payload.id, toList: listID, section: sectionID, before: before)
         case .appendToSection(let sectionID):
-            await store.move(itemID: payload.id, toList: listID, section: sectionID)
+            return store.beginMove(itemID: payload.id, toList: listID, section: sectionID)
         case .appendToList(let otherListID):
-            await store.move(itemID: payload.id, toList: otherListID, section: nil)
+            return store.beginMove(itemID: payload.id, toList: otherListID, section: nil)
         }
     }
 
@@ -294,7 +302,8 @@ struct ListContentView: View {
         } else {
             set.insert(sectionID)
         }
-        withAnimation {
+        Haptics.tap()
+        withAnimation(.spring(response: 0.35, dampingFraction: 0.82)) {
             collapsedRaw = set.sorted().joined(separator: ",")
         }
     }

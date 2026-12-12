@@ -48,6 +48,7 @@ struct InboxContentView: View {
         let rows = items.map { TaskDropRow(id: $0.id, kind: .item(sectionID: nil, isCompleted: $0.isCompleted)) }
         OrganizationList(
             rows: items,
+            makeRows: { inboxItems },
             source: { $0.isPlaceholder ? nil : OrganizationDrag(kind: .task, id: $0.id) },
             resolve: { dragged, index, location, size in
                 guard dragged.kind == .task, let item = store.state.item(id: dragged.id) else { return nil }
@@ -99,10 +100,10 @@ struct InboxContentView: View {
         store.state.inboxItems(includeCompleted: showsCompleted)
     }
 
-    private func perform(_ payload: OrganizationDrag, _ drop: TaskDrop) async {
-        guard let inboxID = store.state.inbox?.id, case .insert(_, let before) = drop.action else { return }
-        guard payload.kind == .task else { return }
-        await store.move(itemID: payload.id, toList: inboxID, section: nil, before: before)
+    private func perform(_ payload: OrganizationDrag, _ drop: TaskDrop) -> OrganizeOutcome {
+        guard let inboxID = store.state.inbox?.id, case .insert(_, let before) = drop.action,
+              payload.kind == .task else { return .rejected }
+        return store.beginMove(itemID: payload.id, toList: inboxID, section: nil, before: before)
     }
 
     private func addItem() {

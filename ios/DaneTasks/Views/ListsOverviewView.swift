@@ -1,7 +1,7 @@
 import DaneTasksKit
 import SwiftUI
 
-/// Inbox, then folders and lists in the user's order, with open item counts.
+/// Inbox and Today tiles, then folders and lists in the user's order, as a list or as blocks.
 struct ListsOverviewView: View {
     @Environment(TaskStore.self) private var store
 
@@ -16,33 +16,17 @@ struct ListsOverviewView: View {
     /// Collapsed folder IDs, joined with commas. IDs are ULIDs, so they never contain a comma.
     @AppStorage("collapsedFolders") private var collapsedRaw = ""
 
-    private enum OverviewDrop: OrganizationDrop {
-        case sidebar(SidebarDrop)
-        /// A task over a list name: append there, without a section.
-        case taskToList(String)
+    @AppStorage("listsLayout") private var layoutRaw = OrganizationLayoutStyle.list.rawValue
 
-        var gapIndex: Int? {
-            if case .sidebar(let drop) = self { return drop.gapIndex }
-            return nil
-        }
-
-        var depth: Int {
-            if case .sidebar(let drop) = self { return drop.depth }
-            return 0
-        }
-
-        var highlightedID: String? {
-            switch self {
-            case .sidebar(let drop): drop.highlightedID
-            case .taskToList(let id): id
-            }
-        }
+    private var layout: OrganizationLayoutStyle {
+        OrganizationLayoutStyle(rawValue: layoutRaw) ?? .list
     }
 
     var body: some View {
         let rows = sidebarRows
         OrganizationList(
             rows: rows,
+            makeRows: { sidebarRows },
             source: { row in
                 switch row.kind {
                 case .inbox: nil
@@ -50,9 +34,22 @@ struct ListsOverviewView: View {
                 case .list: OrganizationDrag(kind: .list, id: row.id)
                 }
             },
-            resolve: { preview($0, rows: rows, index: $1, at: $2, size: $3) },
+            resolve: { resolve($0, rows: rows, index: $1, at: $2, size: $3) },
             label: { $0.depth > 0 ? "Move inside folder" : "Move to top level" },
             perform: perform,
+            layout: layout,
+            blockStyle: { row in
+                switch row.kind {
+                case .folder: .folderHeader
+                case .inbox: .plain
+                case .list(let folderID): .tile(inGroup: folderID != nil)
+                }
+            },
+            pinned: AnyView(SmartTilesRow(openInbox: {
+                openedListID = store.state.inbox?.id
+            })),
+            pinnedHeight: BlocksMetrics.tileHeight,
+            heading: rows.isEmpty ? nil : "My Lists",
             swipeActions: { row, leading in
                 guard !leading, row.kind != .inbox else { return nil }
                 let action = UIContextualAction(style: .destructive, title: "Delete") { _, _, finish in
@@ -67,6 +64,11 @@ struct ListsOverviewView: View {
                 guard case .folder = row.kind else { return [] }
                 return store.state.lists(inFolder: row.id).map(\.id)
             },
+            canSpringLoad: { row in
+                if case .folder(isExpanded: false) = row.kind { return true }
+                return false
+            },
+            springLoad: { toggleCollapsed($0.id) },
             select: { row in
                 if case .folder = row.kind { toggleCollapsed(row.id) }
                 else { openedListID = row.id }
@@ -84,6 +86,16 @@ struct ListsOverviewView: View {
             }
         }
         .toolbar {
+            ToolbarItem(placement: .topBarLeading) {
+                Menu {
+                    Picker("Layout", selection: layoutSelection) {
+                        Label("List", systemImage: "list.bullet").tag(OrganizationLayoutStyle.list)
+                        Label("Blocks", systemImage: "square.grid.2x2").tag(OrganizationLayoutStyle.blocks)
+                    }
+                } label: {
+                    Label("View Options", systemImage: layout == .list ? "list.bullet" : "square.grid.2x2")
+                }
+            }
             ToolbarItem(placement: .primaryAction) {
                 Menu {
                     Button("New List", systemImage: "list.bullet") { isCreatingList = true }
@@ -153,9 +165,6 @@ struct ListsOverviewView: View {
 
     private var sidebarRows: [SidebarRow] {
         var rows: [SidebarRow] = []
-        if let inbox = store.state.inbox {
-            rows.append(SidebarRow(id: inbox.id, kind: .inbox))
-        }
         for entry in store.state.sidebarEntries {
             switch entry {
             case .folder(let folder):
@@ -178,9 +187,18 @@ struct ListsOverviewView: View {
             if let folder = store.state.folder(id: row.id) {
                 folderRow(folder, isExpanded: isExpanded)
             }
-        case .inbox, .list:
+        case .inbox:
+            EmptyView()
+        case .list:
             if let list = store.state.list(id: row.id) {
-                listRow(list, nested: row.folderID != nil)
+                if layout == .blocks {
+                    ListTile(list: list, count: store.state.openCount(listID: list.id), open: { openedListID = list.id }) {
+                        listMenu(list)
+                    }
+                    .accessibilityActions { listAccessibilityActions(list) }
+                } else {
+                    listRow(list, nested: row.folderID != nil)
+                }
             }
         }
     }
@@ -188,17 +206,21 @@ struct ListsOverviewView: View {
     private func folderRow(_ folder: TaskFolder, isExpanded: Bool) -> some View {
         let count = store.state.lists(inFolder: folder.id).count
         return HStack {
-            HStack {
+            HStack(spacing: 10) {
                 Image(systemName: "chevron.right")
-                    .font(.caption.weight(.semibold))
-                    .rotationEffect(.degrees(isExpanded ? 90 : 0))
-                Image(systemName: "folder")
+                    .font(.caption.weight(.bold))
                     .foregroundStyle(.secondary)
+                    .rotationEffect(.degrees(isExpanded ? 90 : 0))
+                    .animation(.spring(response: 0.3, dampingFraction: 0.75), value: isExpanded)
+                    .frame(width: 14)
+                FolderIcon(size: 30)
                 Text(folder.name)
                     .font(.headline)
                     .foregroundStyle(.primary)
+                    .lineLimit(1)
                 Spacer()
                 Text("\(count)")
+                    .font(.system(.body, design: .rounded))
                     .foregroundStyle(.secondary)
             }
             .accessibilityLabel("Folder \(folder.name), \(count) lists")
@@ -209,10 +231,14 @@ struct ListsOverviewView: View {
             .accessibilityHint(isExpanded ? "Hides its lists" : "Shows its lists")
             .accessibilityActions { folderMenu(folder) }
             Menu { folderMenu(folder) } label: {
-                Image(systemName: "ellipsis").frame(width: 32, height: 32)
+                Image(systemName: "ellipsis")
+                    .foregroundStyle(.secondary)
+                    .frame(width: 32, height: 32)
             }
+            .tint(Color(.secondaryLabel))
             .accessibilityLabel("Actions for \(folder.name)")
         }
+        .padding(.horizontal, layout == .blocks ? 12 : 0)
     }
 
     @ViewBuilder
@@ -231,27 +257,28 @@ struct ListsOverviewView: View {
 
     private func listRow(_ list: TaskList, nested: Bool) -> some View {
         HStack {
-            HStack {
+            HStack(spacing: 12) {
                 ListIcon(list: list)
-                Text(list.name).foregroundStyle(.primary)
+                Text(list.name)
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
                 Spacer()
                 Text("\(store.state.openCount(listID: list.id))")
+                    .font(.system(.body, design: .rounded))
                     .foregroundStyle(.secondary)
-                Image(systemName: "chevron.right")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.tertiary)
             }
             .padding(.leading, nested ? OrganizationLayout.indent : 0)
             .accessibilityElement(children: .combine)
             .accessibilityAddTraits(.isButton)
             .accessibilityAction { openedListID = list.id }
-            .accessibilityActions { if !list.isInbox { listAccessibilityActions(list) } }
-            if !list.isInbox {
-                Menu { listMenu(list) } label: {
-                    Image(systemName: "ellipsis").frame(width: 32, height: 32)
-                }
-                .accessibilityLabel("Actions for \(list.name)")
+            .accessibilityActions { listAccessibilityActions(list) }
+            Menu { listMenu(list) } label: {
+                Image(systemName: "ellipsis")
+                    .foregroundStyle(.secondary)
+                    .frame(width: 32, height: 32)
             }
+            .tint(Color(.secondaryLabel))
+            .accessibilityLabel("Actions for \(list.name)")
         }
     }
 
@@ -299,43 +326,33 @@ struct ListsOverviewView: View {
 
     // MARK: Dragging
 
-    private func preview(_ dragged: OrganizationDrag, rows: [SidebarRow], index: Int, at location: CGPoint, size: CGSize) -> OverviewDrop? {
+    private func resolve(_ dragged: OrganizationDrag, rows: [SidebarRow], index: Int, at location: CGPoint, size: CGSize) -> SidebarDrop? {
+        // Tasks cannot be dragged here, and folders are never task destinations.
+        guard dragged.kind != .task, rows.indices.contains(index) else { return nil }
         let row = rows[index]
-        switch dragged.kind {
-        case .task:
-            // Tasks drop onto list names only; folders are not task destinations.
-            if case .folder = row.kind { return nil }
-            return .taskToList(row.id)
-        case .list, .folder:
-            let item: SidebarDragItem = dragged.kind == .list ? .list(dragged.id) : .folder(dragged.id)
-            let zone = DropZone.at(
-                y: location.y,
-                height: size.height,
-                allowsMiddle: SidebarDropResolver.acceptsInto(row, dragging: item)
-            )
-            let indented = location.x > OrganizationLayout.indent * 2
-            return SidebarDropResolver.resolve(rows: rows, dragging: item, over: index, zone: zone, indented: indented)
-                .map(OverviewDrop.sidebar)
+        let item: SidebarDragItem = dragged.kind == .list ? .list(dragged.id) : .folder(dragged.id)
+        let allowsMiddle = SidebarDropResolver.acceptsInto(row, dragging: item)
+        if layout == .blocks, case .list = row.kind {
+            // Tiles sit side by side, so the left half is "before" and the right half is "after".
+            // Below the last tile of a folder, the gap belongs outside it.
+            let zone: DropZone = location.x < size.width / 2 ? .top : .bottom
+            return SidebarDropResolver.resolve(rows: rows, dragging: item, over: index, zone: zone, indented: location.y <= size.height + 4)
         }
+        let zone = DropZone.at(y: location.y, height: size.height, allowsMiddle: allowsMiddle)
+        let indented = layout == .blocks ? location.y <= size.height + 4 : location.x > OrganizationLayout.indent * 2
+        return SidebarDropResolver.resolve(rows: rows, dragging: item, over: index, zone: zone, indented: indented)
     }
 
-    private func perform(_ payload: OrganizationDrag, _ drop: OverviewDrop) async {
-        switch (drop, payload.kind) {
-        case (.taskToList(let listID), .task):
-            await store.move(itemID: payload.id, toList: listID, section: nil)
-        case (.sidebar(let sidebar), .list):
-            switch sidebar.action {
-            case .intoFolder(let folderID):
-                await store.moveList(id: payload.id, toFolder: folderID)
-            case .insert(let folderID, let before):
-                await store.moveList(id: payload.id, toFolder: folderID, before: before)
-            }
-        case (.sidebar(let sidebar), .folder):
-            if case .insert(nil, let before) = sidebar.action {
-                await store.moveFolder(id: payload.id, before: before)
-            }
+    private func perform(_ payload: OrganizationDrag, _ drop: SidebarDrop) -> OrganizeOutcome {
+        switch (payload.kind, drop.action) {
+        case (.list, .intoFolder(let folderID)):
+            return store.beginMoveList(id: payload.id, toFolder: folderID)
+        case (.list, .insert(let folderID, let before)):
+            return store.beginMoveList(id: payload.id, toFolder: folderID, before: before)
+        case (.folder, .insert(nil, let before)):
+            return store.beginMoveFolder(id: payload.id, before: before)
         default:
-            break
+            return .rejected
         }
     }
 
@@ -385,9 +402,20 @@ struct ListsOverviewView: View {
         } else {
             set.insert(folderID)
         }
-        withAnimation {
+        Haptics.tap()
+        withAnimation(.spring(response: 0.35, dampingFraction: 0.82)) {
             collapsedRaw = set.sorted().joined(separator: ",")
         }
+    }
+
+    private var layoutSelection: Binding<OrganizationLayoutStyle> {
+        Binding(
+            get: { layout },
+            set: { newValue in
+                Haptics.selectionChanged()
+                layoutRaw = newValue.rawValue
+            }
+        )
     }
 
     private func isPresented<Value>(_ value: Binding<Value?>) -> Binding<Bool> {
