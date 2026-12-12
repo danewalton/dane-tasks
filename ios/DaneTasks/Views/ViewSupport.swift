@@ -29,6 +29,7 @@ enum BadgeText {
 /// The floating "+" button that opens Quick Capture.
 private struct CaptureButtonModifier: ViewModifier {
     @Environment(AppRouter.self) private var router
+    @ScaledMetric(relativeTo: .title) private var size: CGFloat = 56
 
     func body(content: Content) -> some View {
         content
@@ -36,18 +37,45 @@ private struct CaptureButtonModifier: ViewModifier {
             .contentMargins(.bottom, 88, for: .scrollContent)
             .overlay(alignment: .bottomTrailing) {
                 Button {
+                    Haptics.tap()
                     router.isCapturing = true
                 } label: {
                     Image(systemName: "plus")
                         .font(.title2.weight(.semibold))
                         .foregroundStyle(.white)
-                        .frame(width: 56, height: 56)
-                        .background(Circle().fill(Color.accentColor))
-                        .shadow(radius: 4, y: 2)
+                        .frame(width: size, height: size)
+                        .modifier(CaptureButtonBackground())
+                        .contentShape(Circle())
                 }
+                .buttonStyle(CaptureButtonStyle())
                 .padding(20)
                 .accessibilityLabel("Quick Capture")
+                .accessibilityHint("Add a task by typing it")
             }
+    }
+}
+
+/// Liquid Glass on iOS 26, a tinted circle before that.
+private struct CaptureButtonBackground: ViewModifier {
+    func body(content: Content) -> some View {
+        if #available(iOS 26, *) {
+            content.glassEffect(.regular.tint(Color.accentColor).interactive(), in: .circle)
+        } else {
+            content
+                .background(Circle().fill(Color.accentColor.gradient))
+                .shadow(color: .black.opacity(0.18), radius: 6, y: 3)
+        }
+    }
+}
+
+/// A gentle shrink while pressed. iOS 26 glass animates its own press.
+private struct CaptureButtonStyle: ButtonStyle {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed && !reduceMotion ? 0.92 : 1)
+            .animation(.spring(response: 0.25, dampingFraction: 0.7), value: configuration.isPressed)
     }
 }
 
@@ -56,18 +84,22 @@ private struct StoreAlertModifier: ViewModifier {
     @Environment(TaskStore.self) private var store
 
     func body(content: Content) -> some View {
-        content.alert(
-            "Something went wrong",
-            isPresented: Binding(
-                get: { store.alertMessage != nil },
-                set: { if !$0 { store.alertMessage = nil } }
-            ),
-            presenting: store.alertMessage
-        ) { _ in
-            Button("OK", role: .cancel) {}
-        } message: { message in
-            Text(message)
-        }
+        content
+            .alert(
+                "Something went wrong",
+                isPresented: Binding(
+                    get: { store.alertMessage != nil },
+                    set: { if !$0 { store.alertMessage = nil } }
+                ),
+                presenting: store.alertMessage
+            ) { _ in
+                Button("OK", role: .cancel) {}
+            } message: { message in
+                Text(message)
+            }
+            .onChange(of: store.alertMessage) { _, message in
+                if message != nil { Haptics.warning() }
+            }
     }
 }
 
