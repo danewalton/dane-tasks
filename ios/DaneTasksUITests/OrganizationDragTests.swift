@@ -3,11 +3,12 @@ import XCTest
 @MainActor
 final class OrganizationDragTests: XCTestCase {
     private let app = XCUIApplication()
+    private let fixturePort = ProcessInfo.processInfo.environment["FIXTURE_PORT"] ?? "18092"
 
     override func setUp() async throws {
         continueAfterFailure = false
         _ = try await server("/reset", method: "POST")
-        app.launchArguments = ["-serverURL", "http://127.0.0.1:18092"]
+        app.launchArguments = ["-serverURL", "http://127.0.0.1:\(fixturePort)"]
         app.launch()
         app.tabBars.buttons["Settings"].tap()
         let token = app.secureTextFields.firstMatch
@@ -245,7 +246,7 @@ final class OrganizationDragTests: XCTestCase {
     }
 
     private func server(_ path: String, method: String = "GET", body: [String: Any]? = nil) async throws -> [String: Any] {
-        let url = try XCTUnwrap(URL(string: "http://127.0.0.1:18092" + path))
+        let url = try XCTUnwrap(URL(string: "http://127.0.0.1:\(fixturePort)" + path))
         var request = URLRequest(url: url)
         request.httpMethod = method
         if let body { request.httpBody = try JSONSerialization.data(withJSONObject: body) }
