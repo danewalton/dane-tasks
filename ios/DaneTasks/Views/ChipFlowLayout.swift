@@ -31,15 +31,18 @@ struct ChipFlowLayout: Layout {
         for subview in subviews {
             var size = subview.sizeThatFits(.unspecified)
             size.width = min(size.width, limit)
-            if x > 0, x + size.width > limit {
+            // The tolerance matters: the parent places this layout with exactly
+            // the width we measured, and rounding error must not wrap a chip
+            // that fit when measured (the cell would then clip it).
+            if x > 0, x + size.width > limit + 0.5 {
                 x = 0
                 y += lineHeight + lineSpacing
                 lineHeight = 0
             }
             frames.append(CGRect(origin: CGPoint(x: x, y: y), size: size))
+            usedWidth = max(usedWidth, x + size.width)
             x += size.width + spacing
             lineHeight = max(lineHeight, size.height)
-            usedWidth = max(usedWidth, x - spacing)
         }
         return (frames, CGSize(width: usedWidth, height: y + lineHeight))
     }
