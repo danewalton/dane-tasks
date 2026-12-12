@@ -39,7 +39,6 @@ struct InboxContentView: View {
 
     @State private var showsCompleted = false
     @State private var isAddingItem = false
-    @State private var newItemTitle = ""
     @State private var editingTitle: TaskItem?
     @State private var choosingDestination: TaskItem?
 
@@ -83,11 +82,7 @@ struct InboxContentView: View {
                 }
             }
         }
-        .alert("New Item", isPresented: $isAddingItem) {
-            TextField("Title", text: $newItemTitle)
-            Button("Add") { addItem() }
-            Button("Cancel", role: .cancel) { newItemTitle = "" }
-        }
+        .composerBar(isPresented: $isAddingItem, destinationLabel: "Inbox") { await addItem($0) }
         .sheet(item: $editingTitle) { item in
             TitleEditSheet(item: item)
         }
@@ -106,11 +101,9 @@ struct InboxContentView: View {
         return store.beginMove(itemID: payload.id, toList: inboxID, section: nil, before: before)
     }
 
-    private func addItem() {
-        let title = newItemTitle.trimmingCharacters(in: .whitespacesAndNewlines)
-        newItemTitle = ""
-        guard !title.isEmpty, let inboxID = store.state.inbox?.id else { return }
-        Task { await store.createItem(NewItem(listID: inboxID, sectionID: nil, title: title)) }
+    private func addItem(_ title: String) async -> Bool {
+        guard let inboxID = store.state.inbox?.id else { return false }
+        return await store.createItem(NewItem(listID: inboxID, sectionID: nil, title: title)) != nil
     }
 }
 

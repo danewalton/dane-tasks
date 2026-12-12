@@ -4,6 +4,7 @@ import SwiftUI
 /// Inbox and Today tiles, then folders and lists in the user's order, as a list or as blocks.
 struct ListsOverviewView: View {
     @Environment(TaskStore.self) private var store
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     @State private var isCreatingList = false
     @State private var isCreatingFolder = false
@@ -48,7 +49,7 @@ struct ListsOverviewView: View {
             pinned: AnyView(SmartTilesRow(openInbox: {
                 openedListID = store.state.inbox?.id
             })),
-            pinnedHeight: BlocksMetrics.tileHeight,
+            pinnedHeight: SmartTilesRow.height(stacked: dynamicTypeSize.isAccessibilitySize),
             heading: rows.isEmpty ? nil : "My Lists",
             swipeActions: { row, leading in
                 guard !leading, row.kind != .inbox else { return nil }

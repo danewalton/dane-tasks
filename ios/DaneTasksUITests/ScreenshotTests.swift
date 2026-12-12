@@ -21,6 +21,7 @@ final class ScreenshotTests: XCTestCase {
             arguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityL"]
         }
         if name.contains("DragHover") { arguments += ["-listsLayout", "list"] }
+        if name.contains("BlocksFromLaunch") { arguments += ["-listsLayout", "blocks"] }
         app.launchArguments = arguments
         app.launch()
         app.tabBars.buttons["Settings"].tap()
@@ -59,8 +60,11 @@ final class ScreenshotTests: XCTestCase {
             shoot("lists-menu")
             let blocks = app.buttons["Blocks"]
             if blocks.exists { blocks.tap() }
-            pause()
+            Thread.sleep(forTimeInterval: 1.5)
             shoot("lists-blocks")
+            app.swipeUp()
+            pause()
+            shoot("lists-blocks-scrolled")
             layout.tap()
             let list = app.buttons["List"]
             if list.exists { list.tap() }
@@ -114,6 +118,29 @@ final class ScreenshotTests: XCTestCase {
         hold("work", to: "personal", name: "drag-block-into-folder")
         hold("groceries", to: "fitness", dx: 0.1, name: "drag-block-within-folder")
         hold("travel", to: "personal", dy: 0.1, name: "drag-block-out-of-folder")
+    }
+
+    /// Starts directly in the blocks layout, so no layout switch is involved.
+    func testBlocksFromLaunch() async throws {
+        app.tabBars.buttons["Lists"].tap()
+        Thread.sleep(forTimeInterval: 1.5)
+        shoot("blocks-launch")
+        app.swipeUp()
+        pause()
+        shoot("blocks-launch-scrolled")
+    }
+
+    /// The add-task bar above the keyboard.
+    func testComposerScreen() async throws {
+        app.tabBars.buttons["Inbox"].tap()
+        _ = app.staticTexts["Call the dentist"].waitForExistence(timeout: 5)
+        app.buttons["More"].tap()
+        app.buttons["Add Item"].tap()
+        let field = app.textFields["New Task"]
+        XCTAssertTrue(field.waitForExistence(timeout: 3))
+        field.typeText("Pick up the dry cleaning")
+        pause()
+        shoot("composer")
     }
 
     func testSheetScreens() async throws {

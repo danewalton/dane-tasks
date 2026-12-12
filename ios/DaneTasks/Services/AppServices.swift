@@ -22,6 +22,8 @@ final class AppRouter {
     var selectedTab: AppTab = .inbox
     var editingItem: ItemRoute?
     var isCapturing = false
+    /// True while a screen shows its add-task bar, which replaces the "+" button.
+    var isComposing = false
 }
 
 /// Everything the app shares between screens and the notification handler.

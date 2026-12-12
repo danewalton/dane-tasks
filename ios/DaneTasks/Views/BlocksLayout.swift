@@ -34,11 +34,17 @@ enum BlocksMetrics {
         min(UIFontMetrics(forTextStyle: .body).scaledValue(for: value), value * 1.5)
     }
 
+    /// Two tiles to a row, or one at accessibility text sizes where a name needs the width.
+    @MainActor
+    static func columns(for traits: UITraitCollection) -> Int {
+        traits.preferredContentSizeCategory.isAccessibilityCategory ? 1 : 2
+    }
+
     @MainActor static var tileHeight: CGFloat { scaled(92) }
     @MainActor static var folderHeaderHeight: CGFloat { scaled(54) }
 }
 
-/// Two tiles to a row, with folders drawn as cards that hold their own tiles.
+/// Tiles in rows of two, with folders drawn as cards that hold their own tiles.
 /// Cells keep their index paths, so UIKit slides them between layouts when a
 /// drag opens a gap, and a folder card grows and shrinks with its tiles.
 final class BlocksLayout: UICollectionViewLayout {
@@ -72,6 +78,7 @@ final class BlocksLayout: UICollectionViewLayout {
         let inner = BlocksMetrics.cardSpacing
         let width = collectionView.bounds.width - side * 2
         let tileHeight = BlocksMetrics.tileHeight
+        let columns = BlocksMetrics.columns(for: collectionView.traitCollection)
 
         var y: CGFloat = 8
         var column = 0
@@ -124,7 +131,7 @@ final class BlocksLayout: UICollectionViewLayout {
                     let gap = inGroup ? inner : spacing
                     let start = inGroup ? side + pad : side
                     let available = inGroup ? width - pad * 2 : width
-                    let tileWidth = (available - gap) / 2
+                    let tileWidth = (available - gap * CGFloat(columns - 1)) / CGFloat(columns)
                     if column == 0 { rowTop = y }
                     attributes.frame = CGRect(
                         x: start + CGFloat(column) * (tileWidth + gap),
@@ -133,11 +140,8 @@ final class BlocksLayout: UICollectionViewLayout {
                         height: tileHeight
                     )
                     if inGroup { cardBottom = max(cardBottom, rowTop + tileHeight + pad) }
-                    if column == 0 {
-                        column = 1
-                    } else {
-                        endRow(spacingAfter: inGroup ? inner : spacing)
-                    }
+                    column += 1
+                    if column == columns { endRow(spacingAfter: inGroup ? inner : spacing) }
                 }
                 attributes.zIndex = 0
                 itemAttributes[path] = attributes

@@ -16,16 +16,25 @@ struct SmartTilesRow: View {
     @Environment(TaskStore.self) private var store
     @Environment(AppRouter.self) private var router
 
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
     let openInbox: () -> Void
 
+    /// The two tiles stack at accessibility text sizes, so each gets the full width.
+    static func height(stacked: Bool) -> CGFloat {
+        stacked ? BlocksMetrics.tileHeight * 2 + BlocksMetrics.spacing : BlocksMetrics.tileHeight
+    }
+
     var body: some View {
-        HStack(spacing: BlocksMetrics.spacing) {
+        let stacked = dynamicTypeSize.isAccessibilitySize
+        let layout = stacked ? AnyLayout(VStackLayout(spacing: BlocksMetrics.spacing)) : AnyLayout(HStackLayout(spacing: BlocksMetrics.spacing))
+        layout {
             SmartTile(title: "Inbox", symbol: "tray.fill", tint: .blue, count: inboxCount, action: openInbox)
             SmartTile(title: "Today", symbol: "star.fill", tint: .orange, count: todayCount) {
                 router.selectedTab = .today
             }
         }
-        .frame(height: BlocksMetrics.tileHeight)
+        .frame(height: Self.height(stacked: stacked))
     }
 
     private var inboxCount: Int {

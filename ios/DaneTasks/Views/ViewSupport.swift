@@ -36,22 +36,30 @@ private struct CaptureButtonModifier: ViewModifier {
             // Lets the last row scroll above the button.
             .contentMargins(.bottom, 88, for: .scrollContent)
             .overlay(alignment: .bottomTrailing) {
-                Button {
-                    Haptics.tap()
-                    router.isCapturing = true
-                } label: {
-                    Image(systemName: "plus")
-                        .font(.title2.weight(.semibold))
-                        .foregroundStyle(.white)
-                        .frame(width: size, height: size)
-                        .modifier(CaptureButtonBackground())
-                        .contentShape(Circle())
+                if !router.isComposing {
+                    button
+                        .transition(.scale(scale: 0.8).combined(with: .opacity))
                 }
-                .buttonStyle(CaptureButtonStyle())
-                .padding(20)
-                .accessibilityLabel("Quick Capture")
-                .accessibilityHint("Add a task by typing it")
             }
+            .animation(.snappy(duration: 0.25), value: router.isComposing)
+    }
+
+    private var button: some View {
+        Button {
+            Haptics.tap()
+            router.isCapturing = true
+        } label: {
+            Image(systemName: "plus")
+                .font(.title2.weight(.semibold))
+                .foregroundStyle(.white)
+                .frame(width: size, height: size)
+                .modifier(CaptureButtonBackground())
+                .contentShape(Circle())
+        }
+        .buttonStyle(CaptureButtonStyle())
+        .padding(20)
+        .accessibilityLabel("Quick Capture")
+        .accessibilityHint("Add a task by typing it")
     }
 }
 

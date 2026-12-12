@@ -233,6 +233,31 @@ final class OrganizationDragTests: XCTestCase {
         XCTAssertFalse(try XCTUnwrap(state["items"] as? [[String: Any]]).contains { $0["id"] as? String == "bravo" })
     }
 
+    func testComposerAddsSeveralTasksAndReplacesPlusButton() async throws {
+        XCTAssertTrue(app.buttons["Quick Capture"].exists)
+        app.buttons["More"].tap()
+        app.buttons["Add Item"].tap()
+        let field = app.textFields["New Task"]
+        XCTAssertTrue(field.waitForExistence(timeout: 3))
+        XCTAssertFalse(app.buttons["Quick Capture"].exists)
+        field.typeText("Walk the dog\n")
+        XCTAssertTrue(text("Walk the dog").waitForExistence(timeout: 3))
+        field.typeText("Buy stamps\n")
+        XCTAssertTrue(text("Buy stamps").waitForExistence(timeout: 3))
+        var titles: [String] = []
+        for _ in 0..<30 {
+            let state = try await server("/inspect")
+            let items = try XCTUnwrap(state["items"] as? [[String: Any]])
+            titles = items.filter { $0["list_id"] as? String == "inbox" }.compactMap { $0["title"] as? String }
+            if titles.contains("Walk the dog"), titles.contains("Buy stamps") { break }
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        XCTAssertTrue(titles.contains("Walk the dog") && titles.contains("Buy stamps"), "\(titles)")
+        app.buttons["Done"].tap()
+        XCTAssertTrue(app.buttons["Quick Capture"].waitForExistence(timeout: 3))
+        XCTAssertFalse(field.exists)
+    }
+
     private func cell(_ id: String) -> XCUIElement {
         app.cells["organization-row-\(id)"]
     }

@@ -81,7 +81,13 @@ struct OrganizationList<Row: Identifiable, Drop: OrganizationDrop, Content: View
             collectionView.dragInteractionEnabled = true
             collectionView.allowsSelection = true
             collectionView.alwaysBounceVertical = true
+            collectionView.keyboardDismissMode = .interactive
+            // Lets the last row scroll above the floating "+" button.
+            collectionView.contentInset.bottom = 88
             collectionView.accessibilityIdentifier = "organization-list"
+            registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { (self: Self, _) in
+                self.collectionView.collectionViewLayout.invalidateLayout()
+            }
             let refresh = UIRefreshControl()
             refresh.addTarget(self, action: #selector(refreshState), for: .valueChanged)
             collectionView.refreshControl = refresh
@@ -298,11 +304,14 @@ struct OrganizationList<Row: Identifiable, Drop: OrganizationDrop, Content: View
                 entries.insert(.gap, at: min(index, entries.count))
             }
             snapshot.appendItems(entries, toSection: .main)
+            let previous = Set(dataSource.snapshot().itemIdentifiers)
             if reload {
-                dataSource.applySnapshotUsingReloadData(snapshot)
+                // Reconfiguring keeps the cells, so UIKit does not park the folder
+                // cards in its reuse queue and leave them hidden.
+                snapshot.reconfigureItems(snapshot.itemIdentifiers.filter(previous.contains))
+                dataSource.apply(snapshot, animatingDifferences: false)
                 return
             }
-            let previous = Set(dataSource.snapshot().itemIdentifiers)
             // Do not recreate the lifted cell while UIKit is using it as the drag source.
             let lifted = draggingID.map(Entry.row)
             snapshot.reconfigureItems((fixed + entries).filter { previous.contains($0) && $0 != lifted })

@@ -132,6 +132,54 @@ struct ComposerBar: View {
     }
 }
 
+/// Shows a `ComposerBar` above the keyboard while `isPresented` is true, and hides
+/// the floating "+" button so the two never overlap.
+private struct ComposerBarModifier: ViewModifier {
+    @Environment(AppRouter.self) private var router
+
+    @Binding var isPresented: Bool
+    let placeholder: String
+    let destinationLabel: String?
+    let onSubmit: (String) async -> Bool
+
+    func body(content: Content) -> some View {
+        content
+            .safeAreaInset(edge: .bottom) {
+                if isPresented {
+                    ComposerBar(
+                        placeholder: placeholder,
+                        destinationLabel: destinationLabel,
+                        autofocus: true,
+                        onDismiss: { isPresented = false },
+                        onSubmit: onSubmit
+                    )
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+                }
+            }
+            .animation(.snappy(duration: 0.28), value: isPresented)
+            .onChange(of: isPresented) { _, presented in
+                router.isComposing = presented
+            }
+            .onDisappear { router.isComposing = false }
+    }
+}
+
+extension View {
+    func composerBar(
+        isPresented: Binding<Bool>,
+        placeholder: String = "New Task",
+        destinationLabel: String? = nil,
+        onSubmit: @escaping (String) async -> Bool
+    ) -> some View {
+        modifier(ComposerBarModifier(
+            isPresented: isPresented,
+            placeholder: placeholder,
+            destinationLabel: destinationLabel,
+            onSubmit: onSubmit
+        ))
+    }
+}
+
 private extension View {
     /// Liquid Glass on iOS 26, a material before that.
     @ViewBuilder

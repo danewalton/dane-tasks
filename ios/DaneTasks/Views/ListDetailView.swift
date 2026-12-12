@@ -12,7 +12,6 @@ struct ListContentView: View {
 
     @State private var showsCompleted = false
     @State private var newItemTarget: NewItemTarget?
-    @State private var newItemTitle = ""
     @State private var isAddingSection = false
     @State private var newSectionName = ""
     @State private var renamingSection: TaskSection?
@@ -98,11 +97,7 @@ struct ListContentView: View {
                 }
             }
         }
-        .alert("New Item", isPresented: isPresented($newItemTarget)) {
-            TextField("Title", text: $newItemTitle)
-            Button("Add") { addItem() }
-            Button("Cancel", role: .cancel) { newItemTitle = "" }
-        }
+        .composerBar(isPresented: isPresented($newItemTarget), destinationLabel: newItemDestination) { await addItem($0) }
         .alert("New Section", isPresented: $isAddingSection) {
             TextField("Name", text: $newSectionName)
             Button("Add") {
@@ -279,12 +274,17 @@ struct ListContentView: View {
         .accessibilityHint(isCollapsed(section.id) ? "Shows the items" : "Hides the items")
     }
 
-    private func addItem() {
-        let title = newItemTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+    private func addItem(_ title: String) async -> Bool {
         let sectionID = newItemTarget?.sectionID
-        newItemTitle = ""
-        guard !title.isEmpty else { return }
-        Task { await store.createItem(NewItem(listID: listID, sectionID: sectionID, title: title)) }
+        return await store.createItem(NewItem(listID: listID, sectionID: sectionID, title: title)) != nil
+    }
+
+    /// "List" or "List · Section", shown above the keyboard while adding.
+    private var newItemDestination: String? {
+        guard let list = store.state.list(id: listID) else { return nil }
+        guard let sectionID = newItemTarget?.sectionID,
+              let section = store.state.section(id: sectionID) else { return list.name }
+        return "\(list.name) · \(section.name)"
     }
 
     private var collapsed: Set<String> {
