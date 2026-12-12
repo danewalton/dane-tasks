@@ -85,7 +85,7 @@ struct TodayView: View {
         Task {
             for item in pending.items {
                 guard let due = item.dueAt else { continue }
-                let target = pending.choice.date(keepingTimeOf: due, now: now, calendar: calendar)
+                let target = pending.choice.date(from: due, now: now, calendar: calendar)
                 var update = ItemUpdate(dueAt: .set(target))
                 // A reminder still in the past would keep the item on Today.
                 if let remindAt = item.remindAt, remindAt < target { update.remindAt = .set(target) }
@@ -156,46 +156,8 @@ private struct TodayGroup: Identifiable {
 
 // MARK: - Reschedule
 
-private enum RescheduleChoice: String, CaseIterable, Identifiable {
-    case today = "Today"
-    case tomorrow = "Tomorrow"
-    case nextWeek = "Next Week"
-
-    var id: String { rawValue }
-
-    /// Keeps each task's time of day, except Today, which moves to the next full hour.
-    func date(keepingTimeOf due: Date, now: Date, calendar: Calendar) -> Date {
-        switch self {
-        case .today:
-            let nextHour = calendar.nextDate(
-                after: now,
-                matching: DateComponents(minute: 0, second: 0),
-                matchingPolicy: .nextTime
-            ) ?? now
-            if calendar.isDate(nextHour, inSameDayAs: now) { return nextHour }
-            return calendar.date(bySettingHour: 23, minute: 59, second: 0, of: now) ?? now
-        case .tomorrow:
-            return moved(due, byDays: 1, now: now, calendar: calendar)
-        case .nextWeek:
-            return moved(due, byDays: 7, now: now, calendar: calendar)
-        }
-    }
-
-    private func moved(_ due: Date, byDays days: Int, now: Date, calendar: Calendar) -> Date {
-        let parts = calendar.dateComponents([.hour, .minute], from: due)
-        let hasTime = (parts.hour ?? 0) != 0 || (parts.minute ?? 0) != 0
-        let day = calendar.date(byAdding: .day, value: days, to: calendar.startOfDay(for: now)) ?? now
-        return calendar.date(
-            bySettingHour: hasTime ? (parts.hour ?? 9) : 9,
-            minute: hasTime ? (parts.minute ?? 0) : 0,
-            second: 0,
-            of: day
-        ) ?? day
-    }
-}
-
 private struct PendingReschedule: Identifiable {
-    let choice: RescheduleChoice
+    let choice: QuickDate
     let items: [TaskItem]
     var id: String { choice.id }
 
@@ -235,7 +197,7 @@ private struct TodayHeader: View {
 
 private struct OverdueHeader: View {
     let count: Int
-    let onReschedule: (RescheduleChoice) -> Void
+    let onReschedule: (QuickDate) -> Void
 
     var body: some View {
         ViewThatFits(in: .horizontal) {
@@ -261,7 +223,7 @@ private struct OverdueHeader: View {
 
     private var rescheduleMenu: some View {
         Menu {
-            ForEach(RescheduleChoice.allCases) { choice in
+            ForEach(QuickDate.allCases) { choice in
                 Button(choice.rawValue) {
                     Haptics.selectionChanged()
                     onReschedule(choice)

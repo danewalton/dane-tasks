@@ -1,16 +1,24 @@
 import DaneTasksKit
 import SwiftUI
 
-/// Edits one item. Saving sends only the changed fields (`PATCH /api/items/:id`).
+/// Edits one task. Saving sends only the changed fields (`PATCH /api/items/:id`).
 struct ItemEditorSheet: View {
     @Environment(TaskStore.self) private var store
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     let itemID: String
+
+    private enum Field: Hashable {
+        case title, notes
+    }
 
     @State private var original: TaskItem?
     @State private var draft: TaskItem?
     @State private var isConfirmingDelete = false
+    @State private var isConfirmingDiscard = false
+    @FocusState private var focus: Field?
 
     var body: some View {
         NavigationStack {
@@ -20,21 +28,38 @@ struct ItemEditorSheet: View {
                 } else if store.isRefreshing {
                     ProgressView()
                 } else {
-                    ContentUnavailableView("Item Not Found", systemImage: "questionmark.circle")
+                    ContentUnavailableView("Task Not Found", systemImage: "questionmark.circle")
                 }
             }
-            .navigationTitle("Edit Item")
+            .navigationTitle("Details")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { dismiss() }
+                    Button("Cancel") {
+                        if isDirty {
+                            isConfirmingDiscard = true
+                        } else {
+                            dismiss()
+                        }
+                    }
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Save") { save() }
+                        .fontWeight(.semibold)
                         .disabled(!canSave)
                 }
+                ToolbarItemGroup(placement: .keyboard) {
+                    Spacer()
+                    Button("Done") { focus = nil }
+                }
+            }
+            .confirmationDialog("Discard your changes?", isPresented: $isConfirmingDiscard, titleVisibility: .visible) {
+                Button("Discard Changes", role: .destructive) { dismiss() }
+                Button("Keep Editing", role: .cancel) {}
             }
         }
+        // Swiping the sheet away would lose edits without asking.
+        .interactiveDismissDisabled(isDirty)
         .storeAlert()
         .onAppear(perform: loadIfNeeded)
         .onChange(of: store.state.item(id: itemID)) { _, _ in
@@ -44,19 +69,48 @@ struct ItemEditorSheet: View {
         }
     }
 
+    // MARK: - Form
+
     private func form(_ item: Binding<TaskItem>) -> some View {
         Form {
             Section {
-                TextField("Title", text: item.title)
+                TextField("Title", text: item.title, axis: .vertical)
+                    .font(.title3.weight(.semibold))
+                    .lineLimit(1...4)
+                    .focused($focus, equals: .title)
+                    .submitLabel(.next)
+                    .onSubmit { focus = .notes }
                 TextField("Notes", text: item.notes, axis: .vertical)
                     .lineLimit(3...8)
+                    .focused($focus, equals: .notes)
+            }
+
+            Section("Due") {
+                quickDateChips(item.dueAt)
+                if let value = item.dueAt.wrappedValue {
+                    DatePicker(
+                        "Date and Time",
+                        selection: Binding(get: { value }, set: { item.dueAt.wrappedValue = $0 }),
+                        displayedComponents: [.date, .hourAndMinute]
+                    )
+                }
             }
 
             Section {
-                Picker("List", selection: item.listID) {
+                reminderRow(item.remindAt)
+            }
+
+            Section("Priority") {
+                priorityPicker(item.priority)
+            }
+
+            Section("List") {
+                Picker(selection: item.listID) {
                     ForEach(store.state.sortedLists) { list in
-                        Text(list.name).tag(list.id)
+                        Label(list.name, systemImage: list.symbolName).tag(list.id)
                     }
+                } label: {
+                    Label("List", systemImage: "list.bullet")
                 }
                 .onChange(of: item.wrappedValue.listID) { _, newListID in
                     // A section belongs to one list.
@@ -65,23 +119,15 @@ struct ItemEditorSheet: View {
                         item.wrappedValue.sectionID = nil
                     }
                 }
-                Picker("Section", selection: item.sectionID) {
-                    Text("None").tag(String?.none)
-                    ForEach(store.state.sections(inList: item.wrappedValue.listID)) { section in
-                        Text(section.name).tag(Optional(section.id))
-                    }
-                }
-            }
-
-            Section {
-                dateRow("Due", systemImage: "calendar", date: item.dueAt)
-                dateRow("Remind Me", systemImage: "bell", date: item.remindAt)
-            }
-
-            Section {
-                Picker("Priority", selection: item.priority) {
-                    ForEach(Priority.allCases) { priority in
-                        Text(priority.label).tag(priority.rawValue)
+                let sections = store.state.sections(inList: item.wrappedValue.listID)
+                if !sections.isEmpty || item.wrappedValue.sectionID != nil {
+                    Picker(selection: item.sectionID) {
+                        Text("None").tag(String?.none)
+                        ForEach(sections) { section in
+                            Text(section.name).tag(Optional(section.id))
+                        }
+                    } label: {
+                        Label("Section", systemImage: "rectangle.split.1x2")
                     }
                 }
             }
@@ -95,47 +141,106 @@ struct ItemEditorSheet: View {
             }
 
             Section {
-                Button(item.wrappedValue.isCompleted ? "Mark as Not Done" : "Mark as Done") {
+                Button {
                     let completed = !item.wrappedValue.isCompleted
+                    Haptics.tap()
                     dismiss()
                     Task { await store.setCompleted(completed, itemID: itemID) }
+                } label: {
+                    Label(
+                        item.wrappedValue.isCompleted ? "Mark as Not Done" : "Mark as Done",
+                        systemImage: item.wrappedValue.isCompleted ? "arrow.uturn.backward.circle" : "checkmark.circle"
+                    )
                 }
-                Button("Delete Item", role: .destructive) {
+                Button(role: .destructive) {
                     isConfirmingDelete = true
+                } label: {
+                    Label("Delete Task", systemImage: "trash")
                 }
             }
         }
-        .confirmationDialog("Delete this item?", isPresented: $isConfirmingDelete, titleVisibility: .visible) {
+        .scrollDismissesKeyboard(.interactively)
+        .confirmationDialog("Delete this task?", isPresented: $isConfirmingDelete, titleVisibility: .visible) {
             Button("Delete", role: .destructive) {
+                Haptics.warning()
                 dismiss()
                 Task { await store.deleteItem(id: itemID) }
             }
         }
     }
 
-    /// A toggle that adds or removes the date, and a picker while it is set.
+    /// Today, Tomorrow, Next Week, and None, so the common dates take one tap.
+    private func quickDateChips(_ date: Binding<Date?>) -> some View {
+        let now = Date()
+        return ChipFlowLayout(spacing: 8, lineSpacing: 8) {
+            ForEach(QuickDate.allCases) { choice in
+                QuickDateChip(
+                    title: choice.rawValue,
+                    isSelected: date.wrappedValue.map { choice.matches($0, now: now) } ?? false
+                ) {
+                    setDate(date, to: choice.date(from: date.wrappedValue, now: Date()))
+                }
+            }
+            QuickDateChip(title: "None", isSelected: date.wrappedValue == nil) {
+                setDate(date, to: nil)
+            }
+        }
+        .padding(.vertical, 4)
+    }
+
+    private func setDate(_ date: Binding<Date?>, to value: Date?) {
+        Haptics.selectionChanged()
+        if reduceMotion {
+            date.wrappedValue = value
+        } else {
+            withAnimation(.snappy(duration: 0.25)) { date.wrappedValue = value }
+        }
+    }
+
+    /// A toggle that adds or removes the reminder, and a picker while it is set.
     @ViewBuilder
-    private func dateRow(_ title: String, systemImage: String, date: Binding<Date?>) -> some View {
+    private func reminderRow(_ date: Binding<Date?>) -> some View {
         Toggle(isOn: Binding(
             get: { date.wrappedValue != nil },
             set: { date.wrappedValue = $0 ? SnoozeDates.tomorrowMorning(after: Date(), calendar: .current) : nil }
         )) {
-            Label(title, systemImage: systemImage)
+            Label("Remind Me", systemImage: "bell")
         }
         if let value = date.wrappedValue {
             DatePicker(
-                title,
+                "Remind At",
                 selection: Binding(get: { value }, set: { date.wrappedValue = $0 }),
                 displayedComponents: [.date, .hourAndMinute]
             )
         }
     }
 
-    private var canSave: Bool {
+    @ViewBuilder
+    private func priorityPicker(_ priority: Binding<Int>) -> some View {
+        let picker = Picker("Priority", selection: priority) {
+            ForEach(Priority.allCases) { priority in
+                Text(priority.label).tag(priority.rawValue)
+            }
+        }
+        if dynamicTypeSize.isAccessibilitySize {
+            picker.pickerStyle(.menu)
+        } else {
+            picker.pickerStyle(.segmented)
+        }
+    }
+
+    // MARK: - Saving
+
+    private var isDirty: Bool {
         guard let original, let draft else { return false }
+        return ItemUpdate(from: original, to: draft) != nil
+    }
+
+    private var canSave: Bool {
+        guard let draft else { return false }
         return !draft.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             && !draft.isPlaceholder
-            && ItemUpdate(from: original, to: draft) != nil
+            && isDirty
     }
 
     private func loadIfNeeded() {
@@ -147,10 +252,32 @@ struct ItemEditorSheet: View {
     private func save() {
         guard let original, var draft else { return }
         draft.title = draft.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        Haptics.success()
         dismiss()
         if let update = ItemUpdate(from: original, to: draft) {
             Task { await store.updateItem(id: itemID, update) }
         }
+    }
+}
+
+private struct QuickDateChip: View {
+    let title: String
+    let isSelected: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Text(title)
+                .font(.subheadline.weight(.medium))
+                .foregroundStyle(isSelected ? Color.white : Color.primary)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 8)
+                .background(Capsule().fill(isSelected ? Color.accentColor : Color(.tertiarySystemFill)))
+                .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+        .accessibilityLabel("Due \(title)")
     }
 }
 
