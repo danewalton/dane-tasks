@@ -65,6 +65,7 @@ struct SettingsView: View {
         return ("Connected", host, .green)
     }
 
+    @ViewBuilder
     private var connectionSection: some View {
         Section {
             let status = status
@@ -100,19 +101,6 @@ struct SettingsView: View {
                 .autocorrectionDisabled()
             }
 
-            Button("Save") { save() }
-                .buttonStyle(.borderedProminent)
-                .frame(maxWidth: .infinity)
-                .disabled(serverURL.trimmingCharacters(in: .whitespaces).isEmpty)
-                .listRowBackground(Color.clear)
-                .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
-
-            if let saveMessage {
-                Label(saveMessage, systemImage: saveFailed ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
-                    .font(.footnote)
-                    .foregroundStyle(saveFailed ? Color.red : Color.green)
-            }
-
             if settings.hasToken {
                 Button("Remove Token", role: .destructive) {
                     isConfirmingRemoveToken = true
@@ -122,6 +110,26 @@ struct SettingsView: View {
             Text("Connection")
         } footer: {
             Text("Your token stays on this iPhone and is never shown again. Leave the token empty to keep the one you saved.")
+        }
+
+        Section {
+            Button { save() } label: {
+                Text("Save").fontWeight(.semibold).frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.borderedProminent)
+            .controlSize(.large)
+            .disabled(serverURL.trimmingCharacters(in: .whitespaces).isEmpty)
+            .listRowBackground(Color.clear)
+            .listRowSeparator(.hidden)
+            .listRowInsets(EdgeInsets())
+            if let saveMessage {
+                Label(saveMessage, systemImage: saveFailed ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
+                    .font(.footnote)
+                    .foregroundStyle(saveFailed ? Color.red : Color.green)
+                    .frame(maxWidth: .infinity)
+                    .listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden)
+            }
         }
     }
 
