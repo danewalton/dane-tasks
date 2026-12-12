@@ -139,7 +139,27 @@ ios/scripts/testflight.sh
 ios/scripts/testflight-remote.sh
 ```
 
-You need Xcode signed in to your Apple account (Xcode → Settings → Accounts) and `Signing.local.xcconfig` set up as above. Over SSH, the Mac's login keychain is locked, so the script asks for your Mac password to unlock it for code signing. The build number defaults to the current UTC time (`YYYYMMDDHHMM`), so each upload is higher than the last. Use `--build N` to choose one, `--no-upload` for a dry run, and `--help` for all options. Archives and logs go to `~/Builds/DaneTasks/<build>/` on the Mac. The build shows in TestFlight after Apple processes it, usually 5–15 minutes. To ship a new version number, change `MARKETING_VERSION` in `project.yml`.
+You need Xcode signed in to your Apple account (Xcode → Settings → Accounts) and `Signing.local.xcconfig` set up as above. Over SSH, the Mac's login keychain is locked, so the script asks for your Mac password to unlock it for code signing. To skip that prompt, for example so an AI agent can upload, set up [unattended uploads](#unattended-uploads) once. The build number defaults to the current UTC time (`YYYYMMDDHHMM`), so each upload is higher than the last. Use `--build N` to choose one, `--no-upload` for a dry run, and `--help` for all options. Archives and logs go to `~/Builds/DaneTasks/<build>/` on the Mac. The build shows in TestFlight after Apple processes it, usually 5–15 minutes. To ship a new version number, change `MARKETING_VERSION` in `project.yml`.
+
+### Unattended uploads
+
+After this one-time setup, the upload never asks for your Mac password. It works over SSH even when nobody is logged in to the Mac. Your signing certificates go in a separate keychain with its own random password, and an App Store Connect API key takes the place of Xcode's saved login.
+
+1. **Export your signing certificates.** On the Mac, open Keychain Access, choose the **login** keychain and the **My Certificates** tab. Select your **Apple Development** and **Apple Distribution** certificates for your team (each needs the private key shown under it). Choose **File → Export Items…**, save as `signing.p12`, and pick a password for the file. If you don't have an Apple Distribution certificate, create one in Xcode → Settings → Accounts → Manage Certificates.
+2. **Create an API key.** In App Store Connect, open **Users and Access → Integrations → Team Keys** and choose **Generate API Key** (or **+**). Give it the **App Manager** role (or **Admin** if you skipped the Distribution certificate). Download the `AuthKey_XXXXXXXXXX.p8` file; you can only download it once. Note the **Key ID** and the **Issuer ID** at the top of the page.
+3. **Run the setup on the Mac,** in a terminal there. It asks for the `.p12` password:
+
+   ```sh
+   ios/scripts/testflight-signing-setup.sh --p12 ~/Downloads/signing.p12 \
+     --api-key ~/Downloads/AuthKey_XXXXXXXXXX.p8 --key-id XXXXXXXXXX \
+     --issuer-id 01234567-89ab-cdef-0123-456789abcdef
+   ```
+
+   It saves the key and settings in `~/.config/dane-tasks` (only your user can read them) and lists the certificates it imported.
+4. **Delete the downloads:** `signing.p12` and the `.p8` file. The setup has its own copies.
+5. **Try it from Linux** with `ios/scripts/testflight-remote.sh --no-upload`. It should print `Signing with … API key …` and finish without asking for a password.
+
+The scripts never put these files in the repository. Anyone who can log in to your Mac account can use them to sign and upload, so keep that account secure. To undo the setup, run `security delete-keychain ~/Library/Keychains/dane-tasks-signing.keychain-db`, delete `~/.config/dane-tasks`, and revoke the key in App Store Connect.
 
 ## First run
 

@@ -32,7 +32,7 @@ These are implemented in the repository; this does not confirm they are deployed
 - [x] **F5. Today, Inbox, and Quick Capture widgets** (`ios`)
   See the next task or a short list on the Home Screen, check off tasks, or put a count or next task on the Lock Screen. See [widget setup](ios/README.md#home-screen-and-lock-screen-widgets).
 - [x] **F9. One-command TestFlight upload** (`ios`)
-  `ios/scripts/testflight.sh` tests, sets a build number, archives, and uploads. `ios/scripts/testflight-remote.sh` runs it on the Mac from Linux. See the [iOS README](ios/README.md#upload-to-testflight).
+  `ios/scripts/testflight.sh` tests, sets a build number, archives, and uploads. `ios/scripts/testflight-remote.sh` runs it on the Mac from Linux. After a one-time setup it runs without a password, so an AI agent can upload. See the [iOS README](ios/README.md#upload-to-testflight).
 - [x] **List folders** (`server`, `web`, `ios`, `cli`)
   One level of folders for custom lists, mixed in any order with standalone lists. Create, rename, reorder, open/close, and delete them on the browser and iOS. Deleting a folder keeps its lists. Drag shows a gap where the item will land, or highlights the name it will go into; there are no "Drop here" rows. The CLI list stays flat.
 - [x] **Flat Inbox and iOS triage** (`server`, `web`, `ios`)

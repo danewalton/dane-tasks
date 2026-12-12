@@ -18,10 +18,14 @@ Options:
   --allow-dirty  Build even if ios/ has uncommitted changes.
   -h, --help     Show this help.
 
-Needs Xcode (signed in to your Apple account), XcodeGen, and
-ios/Config/Signing.local.xcconfig with DEVELOPMENT_TEAM and
-PRODUCT_BUNDLE_IDENTIFIER. Output goes to $DANE_TASKS_BUILD_DIR
-(default ~/Builds/DaneTasks), outside the repository.
+Needs Xcode, XcodeGen, and ios/Config/Signing.local.xcconfig with
+DEVELOPMENT_TEAM and PRODUCT_BUNDLE_IDENTIFIER. Output goes to
+$DANE_TASKS_BUILD_DIR (default ~/Builds/DaneTasks), outside the repository.
+
+Signing: after ios/scripts/testflight-signing-setup.sh, it runs without a
+password prompt, using the settings in $DANE_TASKS_TESTFLIGHT_CONFIG
+(default ~/.config/dane-tasks/testflight.conf). Otherwise it uses Xcode's
+Apple account and asks for your Mac password if the login keychain is locked.
 EOF
 }
 
@@ -74,13 +78,44 @@ out=$root/$build
 derived=$root/DerivedData
 [ ! -e "$out" ] || die "$out already exists; pick another --build"
 
-# Over SSH the login keychain is locked, and code signing fails with
-# errSecInternalComponent. Unlock it now, before the slow steps.
-keychain=$HOME/Library/Keychains/login.keychain-db
-if ! security show-keychain-info "$keychain" >/dev/null 2>&1; then
-  [ -t 0 ] || die "the login keychain is locked; run this from a terminal so it can ask for your Mac password"
-  echo "Unlock the login keychain for code signing."
-  security unlock-keychain "$keychain" || die "could not unlock the login keychain"
+auth=()
+signing_flags=()
+config=${DANE_TASKS_TESTFLIGHT_CONFIG:-$HOME/.config/dane-tasks/testflight.conf}
+if [ -f "$config" ]; then
+  # Unattended: testflight-signing-setup.sh made a separate signing keychain
+  # and saved an App Store Connect API key, so no password prompt is needed.
+  conf() {
+    sed -n -E "s/^[[:space:]]*$1[[:space:]]*=[[:space:]]*(.*[^[:space:]])[[:space:]]*$/\1/p" "$config" | tail -1
+  }
+  for name in SIGNING_KEYCHAIN SIGNING_KEYCHAIN_PASSWORD_FILE ASC_KEY_PATH ASC_KEY_ID ASC_ISSUER_ID; do
+    [ -n "$(conf "$name")" ] || die "set $name in $config (or run ios/scripts/testflight-signing-setup.sh)"
+  done
+  keychain=$(conf SIGNING_KEYCHAIN)
+  password_file=$(conf SIGNING_KEYCHAIN_PASSWORD_FILE)
+  key_path=$(conf ASC_KEY_PATH)
+  [ -f "$keychain" ] || die "$keychain not found; run ios/scripts/testflight-signing-setup.sh"
+  [ -s "$password_file" ] || die "$password_file not found; run ios/scripts/testflight-signing-setup.sh"
+  [ -f "$key_path" ] || die "$key_path not found; run ios/scripts/testflight-signing-setup.sh"
+  security list-keychains -d user | grep -Fq "\"$keychain\"" ||
+    die "$keychain isn't in the keychain search list; run ios/scripts/testflight-signing-setup.sh"
+  if ! security show-keychain-info "$keychain" >/dev/null 2>&1; then
+    trap 'security lock-keychain "$keychain" >/dev/null 2>&1 || true' EXIT
+  fi
+  security unlock-keychain -p "$(cat "$password_file")" "$keychain" ||
+    die "could not unlock $keychain"
+  auth=(-authenticationKeyPath "$key_path" -authenticationKeyID "$(conf ASC_KEY_ID)"
+    -authenticationKeyIssuerID "$(conf ASC_ISSUER_ID)")
+  signing_flags=("OTHER_CODE_SIGN_FLAGS=--keychain \"$keychain\"")
+  echo "Signing with $keychain and App Store Connect API key $(conf ASC_KEY_ID)."
+else
+  # Over SSH the login keychain is locked, and code signing fails with
+  # errSecInternalComponent. Unlock it now, before the slow steps.
+  keychain=$HOME/Library/Keychains/login.keychain-db
+  if ! security show-keychain-info "$keychain" >/dev/null 2>&1; then
+    [ -t 0 ] || die "the login keychain is locked; run this from a terminal so it can ask for your Mac password, or set up unattended uploads with ios/scripts/testflight-signing-setup.sh"
+    echo "Unlock the login keychain for code signing."
+    security unlock-keychain "$keychain" || die "could not unlock the login keychain"
+  fi
 fi
 
 mkdir -p "$out"
@@ -111,6 +146,7 @@ archive=$out/DaneTasks.xcarchive
 step archive xcodebuild archive -project DaneTasks.xcodeproj -scheme DaneTasks \
   -configuration Release -destination 'generic/platform=iOS' \
   -archivePath "$archive" -derivedDataPath "$derived" -allowProvisioningUpdates \
+  ${auth[@]+"${auth[@]}"} ${signing_flags[@]+"${signing_flags[@]}"} \
   CURRENT_PROJECT_VERSION="$build"
 
 plist() { /usr/libexec/PlistBuddy -c "Print :ApplicationProperties:$1" "$archive/Info.plist"; }
@@ -136,7 +172,7 @@ EOF
 
 step export xcodebuild -exportArchive -archivePath "$archive" \
   -exportOptionsPlist "$out/ExportOptions.plist" -exportPath "$out/export" \
-  -allowProvisioningUpdates
+  -allowProvisioningUpdates ${auth[@]+"${auth[@]}"}
 
 if [ "$upload" -eq 1 ]; then
   echo "Uploaded DaneTasks $version ($build). It shows in TestFlight after Apple finishes processing, usually 5-15 minutes."
