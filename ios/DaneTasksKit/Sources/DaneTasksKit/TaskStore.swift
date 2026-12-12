@@ -10,6 +10,23 @@ public enum CaptureOutcome: Hashable, Sendable {
     case failed(message: String)
 }
 
+/// What happened to a move the store was asked to start.
+public enum OrganizeOutcome: Sendable {
+    /// Shown at once; saving continues in the background.
+    case applied
+    /// Already in that place; nothing to save.
+    case unchanged
+    /// Not allowed right now. The store set an alert.
+    case rejected
+}
+
+/// One save in the ordering queue, with the row as it was before, to undo it.
+private enum OrganizeStep {
+    case item(id: String, update: ItemUpdate, before: TaskItem)
+    case list(id: String, update: ListUpdate, before: TaskList)
+    case folder(id: String, update: FolderUpdate, before: TaskFolder)
+}
+
 public struct OutboxReplayReport: Hashable, Sendable {
     public var sent = 0
     /// Entries the server rejected for good (for example 404 for a deleted item).
@@ -59,6 +76,8 @@ public final class TaskStore {
     @ObservationIgnored private var activeWrites = 0
     @ObservationIgnored private var organizationNeedsRefresh = false
     @ObservationIgnored private var organizationWaiters: [CheckedContinuation<Void, Never>] = []
+    @ObservationIgnored private var organizeSteps: [OrganizeStep] = []
+    @ObservationIgnored private var organizeRunner: Task<Void, Never>?
     /// Queued captures that the user undid while they were being sent.
     @ObservationIgnored private var undoneEntryIDs: Set<UUID> = []
     @ObservationIgnored private var sendingEntryID: UUID?
@@ -249,7 +268,7 @@ public final class TaskStore {
         }
     }
 
-    // MARK: - Organization (confirmed writes, reconciled on failure)
+    // MARK: - Organization (shown at once, saved in order)
 
     /// Checks or unchecks an item.
     public func setCompleted(_ completed: Bool, itemID: String) async {
@@ -262,122 +281,140 @@ public final class TaskStore {
 
     /// Moves an item to another section or list. `sectionID` nil means unsectioned.
     public func move(itemID: String, toList listID: String, section sectionID: String?, before beforeID: String? = nil) async {
-        guard let item = state.item(id: itemID), !item.isPlaceholder,
-              state.list(id: listID) != nil,
-              sectionID == nil || state.section(id: sectionID!)?.listID == listID else {
-            alertMessage = OrganizationError.missingDestination.localizedDescription
-            return
-        }
-        guard beforeID != itemID else { return }
-        do {
-            let group = state.items(inList: listID, section: sectionID, includeCompleted: true)
-                .filter { $0.isCompleted == item.isCompleted && !$0.isPlaceholder }
-            let ids = group.map(\.id)
-            let next = try Organization.inserting(itemID, into: ids, before: beforeID)
-            guard next != ids || item.listID != listID || item.sectionID != sectionID else { return }
-            await organize {
-                for (index, id) in next.enumerated() {
-                    guard let current = self.state.item(id: id) else { throw OrganizationError.missingDestination }
-                    let rank = index - next.count
-                    let changesPlacement = id == itemID && (current.listID != listID || current.sectionID != sectionID)
-                    guard current.sortOrder != rank || changesPlacement else { continue }
-                    let update = ItemUpdate(
-                        listID: changesPlacement ? listID : nil,
-                        sectionID: changesPlacement ? NullableChange(sectionID) : .unchanged,
-                        sortOrder: rank
-                    )
-                    let saved = try await self.api.updateItem(id: id, update)
-                    self.mutateState { state in
-                        guard var local = state.item(id: id) else { return }
-                        local.listID = saved.listID
-                        local.sectionID = saved.sectionID
-                        local.sortOrder = saved.sortOrder
-                        state.upsert(local)
-                    }
-                }
-            }
-        } catch {
-            alertMessage = Self.message(for: error)
+        if beginMove(itemID: itemID, toList: listID, section: sectionID, before: beforeID) == .applied {
+            await waitForOrganization()
         }
     }
 
-    /// Moves a list within its current group (its folder, or the top level).
+    /// Moves a custom list within its current group (its folder, or the top level).
     public func reorderList(id: String, before beforeID: String? = nil) async {
-        guard let list = state.list(id: id), !list.isInbox else {
-            alertMessage = "Only custom lists can be reordered."
-            return
+        if beginReorderList(id: id, before: beforeID) == .applied {
+            await waitForOrganization()
         }
-        await moveList(id: id, toFolder: state.effectiveFolderID(of: list), before: beforeID)
     }
 
     /// Moves a custom list into a folder (or to the top level when `folderID`
     /// is nil), before `beforeID` or at the end. At the top level `beforeID`
     /// can be a folder or a list. Inbox stays pinned and is never in a folder.
     public func moveList(id: String, toFolder folderID: String?, before beforeID: String? = nil) async {
-        guard let list = state.list(id: id), !list.isInbox else {
-            alertMessage = "Only custom lists can be moved."
-            return
-        }
-        guard folderID == nil || state.folder(id: folderID!) != nil else {
-            alertMessage = OrganizationError.missingDestination.localizedDescription
-            return
-        }
-        let ids = folderID.map { state.lists(inFolder: $0).map(\.id) } ?? state.sidebarEntries.map(\.entityID)
-        do {
-            let next = try Organization.inserting(id, into: ids, before: beforeID)
-            let changesFolder = state.effectiveFolderID(of: list) != folderID
-            guard next != ids || changesFolder else { return }
-            await organize {
-                try await self.saveOrder(next, movingList: id, toFolder: folderID)
-            }
-        } catch {
-            alertMessage = Self.message(for: error)
+        if beginMoveList(id: id, toFolder: folderID, before: beforeID) == .applied {
+            await waitForOrganization()
         }
     }
 
     /// Moves a folder among the top-level folders and lists.
     public func moveFolder(id: String, before beforeID: String? = nil) async {
+        if beginMoveFolder(id: id, before: beforeID) == .applied {
+            await waitForOrganization()
+        }
+    }
+
+    /// Like `move`, but shows the new order at once and saves it in the
+    /// background, so a drop lands without waiting for the network. Changes are
+    /// sent one at a time, in the order they were made. If one fails, the unsaved
+    /// ones are undone, the saved state is reloaded, and an alert explains.
+    @discardableResult
+    public func beginMove(itemID: String, toList listID: String, section sectionID: String?, before beforeID: String? = nil) -> OrganizeOutcome {
+        guard let item = state.item(id: itemID), !item.isPlaceholder,
+              state.list(id: listID) != nil,
+              sectionID == nil || state.section(id: sectionID!)?.listID == listID,
+              !(state.list(id: listID)!.isInbox && sectionID != nil) else {
+            alertMessage = OrganizationError.missingDestination.localizedDescription
+            return .rejected
+        }
+        guard beforeID != itemID else { return .unchanged }
+        do {
+            let group = state.items(inList: listID, section: sectionID, includeCompleted: true)
+                .filter { $0.isCompleted == item.isCompleted && !$0.isPlaceholder }
+            let ids = group.map(\.id)
+            let next = try Organization.inserting(itemID, into: ids, before: beforeID)
+            guard next != ids || item.listID != listID || item.sectionID != sectionID else { return .unchanged }
+            var steps: [OrganizeStep] = []
+            for (index, id) in next.enumerated() {
+                guard let current = state.item(id: id) else { throw OrganizationError.missingDestination }
+                let rank = index - next.count
+                let changesPlacement = id == itemID && (current.listID != listID || current.sectionID != sectionID)
+                guard current.sortOrder != rank || changesPlacement else { continue }
+                let update = ItemUpdate(
+                    listID: changesPlacement ? listID : nil,
+                    sectionID: changesPlacement ? NullableChange(sectionID) : .unchanged,
+                    sortOrder: rank
+                )
+                steps.append(.item(id: id, update: update, before: current))
+            }
+            return commitOrganization(steps)
+        } catch {
+            alertMessage = Self.message(for: error)
+            return .rejected
+        }
+    }
+
+    @discardableResult
+    public func beginReorderList(id: String, before beforeID: String? = nil) -> OrganizeOutcome {
+        guard let list = state.list(id: id), !list.isInbox else {
+            alertMessage = "Only custom lists can be reordered."
+            return .rejected
+        }
+        return beginMoveList(id: id, toFolder: state.effectiveFolderID(of: list), before: beforeID)
+    }
+
+    @discardableResult
+    public func beginMoveList(id: String, toFolder folderID: String?, before beforeID: String? = nil) -> OrganizeOutcome {
+        guard let list = state.list(id: id), !list.isInbox else {
+            alertMessage = "Only custom lists can be moved."
+            return .rejected
+        }
+        guard folderID == nil || state.folder(id: folderID!) != nil else {
+            alertMessage = OrganizationError.missingDestination.localizedDescription
+            return .rejected
+        }
+        let ids = folderID.map { state.lists(inFolder: $0).map(\.id) } ?? state.sidebarEntries.map(\.entityID)
+        do {
+            let next = try Organization.inserting(id, into: ids, before: beforeID)
+            let changesFolder = state.effectiveFolderID(of: list) != folderID
+            guard next != ids || changesFolder else { return .unchanged }
+            return commitOrganization(try orderSteps(next, movingList: id, toFolder: folderID))
+        } catch {
+            alertMessage = Self.message(for: error)
+            return .rejected
+        }
+    }
+
+    @discardableResult
+    public func beginMoveFolder(id: String, before beforeID: String? = nil) -> OrganizeOutcome {
         guard state.folder(id: id) != nil else {
             alertMessage = OrganizationError.missingDestination.localizedDescription
-            return
+            return .rejected
         }
         let ids = state.sidebarEntries.map(\.entityID)
         do {
             let next = try Organization.inserting(id, into: ids, before: beforeID)
-            guard next != ids else { return }
-            await organize {
-                try await self.saveOrder(next, movingList: nil, toFolder: nil)
-            }
+            guard next != ids else { return .unchanged }
+            return commitOrganization(try orderSteps(next, movingList: nil, toFolder: nil))
         } catch {
             alertMessage = Self.message(for: error)
+            return .rejected
         }
     }
 
-    /// Saves `ids` (folders and lists in one group) as ranks `index - count`,
-    /// one PATCH per changed row, and moves `movingList` into `folderID`.
-    private func saveOrder(_ ids: [String], movingList: String?, toFolder folderID: String?) async throws {
+    /// One PATCH per row whose rank changes (ranks are `index - count`, like the
+    /// web app), plus the folder change for `movingList`.
+    private func orderSteps(_ ids: [String], movingList: String?, toFolder folderID: String?) throws -> [OrganizeStep] {
+        var steps: [OrganizeStep] = []
         for (index, id) in ids.enumerated() {
             let rank = index - ids.count
             if let folder = state.folder(id: id) {
                 guard folder.sortOrder != rank else { continue }
-                let saved = try await api.updateFolder(id: id, FolderUpdate(sortOrder: rank))
-                mutateState { state in
-                    guard let index = state.folders.firstIndex(where: { $0.id == id }) else { return }
-                    state.folders[index].sortOrder = saved.sortOrder
-                }
+                steps.append(.folder(id: id, update: FolderUpdate(sortOrder: rank), before: folder))
                 continue
             }
             guard let current = state.list(id: id) else { throw OrganizationError.missingDestination }
             let changesFolder = id == movingList && state.effectiveFolderID(of: current) != folderID
             guard current.sortOrder != rank || changesFolder else { continue }
             let update = ListUpdate(sortOrder: rank, folderID: changesFolder ? NullableChange(folderID) : .unchanged)
-            let saved = try await api.updateList(id: id, update)
-            mutateState { state in
-                guard let index = state.lists.firstIndex(where: { $0.id == id }) else { return }
-                state.lists[index].sortOrder = saved.sortOrder
-                state.lists[index].folderID = saved.folderID
-            }
+            steps.append(.list(id: id, update: update, before: current))
         }
+        return steps
     }
 
     // MARK: - Inbox triage (confirmed before the task leaves the Inbox)
@@ -529,35 +566,110 @@ public final class TaskStore {
         return progress
     }
 
-    private func organize(_ work: () async throws -> Void) async {
-        guard !isOrganizing, !isRefreshing, activeWrites == 0, !isReplaying else {
+    /// Shows the steps now and queues them to be saved. Refuses while another
+    /// kind of write, a replay, or a pending sync could race with the new order.
+    private func commitOrganization(_ steps: [OrganizeStep]) -> OrganizeOutcome {
+        guard !steps.isEmpty else { return .unchanged }
+        guard activeWrites <= (isOrganizing ? 1 : 0), !isReplaying else {
             alertMessage = "Wait for the current change to finish, then try again."
-            return
+            return .rejected
         }
         guard !organizationNeedsRefresh, outbox.isEmpty else {
             alertMessage = "Refresh and sync pending changes before organizing."
-            return
+            return .rejected
         }
-        isOrganizing = true
-        beginWrite()
-        defer {
-            isOrganizing = false
-            let waiters = organizationWaiters
-            organizationWaiters.removeAll()
-            for waiter in waiters { waiter.resume() }
+        for step in steps { applyLocally(step) }
+        organizeSteps += steps
+        if organizeRunner == nil {
+            isOrganizing = true
+            beginWrite()
+            organizeRunner = Task { await runOrganizeQueue() }
         }
-        do {
-            try await work()
-            endWrite()
-        } catch {
-            endWrite()
-            // PATCHes are not atomic. Keep confirmed writes and reconcile an
-            // uncertain response before accepting another ordering operation.
+        return .applied
+    }
+
+    private func runOrganizeQueue() async {
+        var failure: Error?
+        while let step = organizeSteps.first {
+            do {
+                try await send(step)
+                organizeSteps.removeFirst()
+            } catch {
+                failure = error
+                break
+            }
+        }
+        // Whatever was not saved goes back to how it was, newest first.
+        let unsaved = organizeSteps
+        organizeSteps.removeAll()
+        for step in unsaved.reversed() { undoLocally(step) }
+        endWrite()
+        if let failure {
+            // PATCHes are not atomic and a response may have been lost, so reload
+            // before accepting another ordering operation.
             organizationNeedsRefresh = true
+            while isRefreshing { try? await Task.sleep(for: .milliseconds(50)) }
             await refresh()
-            alertMessage = "Order not fully saved. \(Self.message(for: error))"
+            alertMessage = "Order not fully saved. \(Self.message(for: failure))"
                 + (organizationNeedsRefresh ? " Refresh before organizing again." : " Showing the saved state.")
         }
+        organizeRunner = nil
+        isOrganizing = false
+        let waiters = organizationWaiters
+        organizationWaiters.removeAll()
+        for waiter in waiters { waiter.resume() }
+    }
+
+    private func send(_ step: OrganizeStep) async throws {
+        switch step {
+        case .item(let id, let update, _): _ = try await api.updateItem(id: id, update)
+        case .list(let id, let update, _): _ = try await api.updateList(id: id, update)
+        case .folder(let id, let update, _): _ = try await api.updateFolder(id: id, update)
+        }
+    }
+
+    private func applyLocally(_ step: OrganizeStep) {
+        mutateState { state in
+            switch step {
+            case .item(let id, let update, _):
+                guard let item = state.item(id: id) else { return }
+                state.upsert(update.applied(to: item, now: now()))
+            case .list(let id, let update, _):
+                guard let index = state.lists.firstIndex(where: { $0.id == id }) else { return }
+                if let rank = update.sortOrder { state.lists[index].sortOrder = rank }
+                state.lists[index].folderID = update.folderID.apply(to: state.lists[index].folderID)
+            case .folder(let id, let update, _):
+                guard let index = state.folders.firstIndex(where: { $0.id == id }),
+                      let rank = update.sortOrder else { return }
+                state.folders[index].sortOrder = rank
+            }
+        }
+    }
+
+    private func undoLocally(_ step: OrganizeStep) {
+        mutateState { state in
+            switch step {
+            case .item(let id, _, let before):
+                guard var item = state.item(id: id) else { return }
+                item.listID = before.listID
+                item.sectionID = before.sectionID
+                item.sortOrder = before.sortOrder
+                item.updatedAt = before.updatedAt
+                state.upsert(item)
+            case .list(let id, _, let before):
+                guard let index = state.lists.firstIndex(where: { $0.id == id }) else { return }
+                state.lists[index].sortOrder = before.sortOrder
+                state.lists[index].folderID = before.folderID
+            case .folder(let id, _, let before):
+                guard let index = state.folders.firstIndex(where: { $0.id == id }) else { return }
+                state.folders[index].sortOrder = before.sortOrder
+            }
+        }
+    }
+
+    /// Returns once every queued ordering save has finished or been undone.
+    public func waitUntilOrganized() async {
+        await waitForOrganization()
     }
 
     private func waitForOrganization() async {

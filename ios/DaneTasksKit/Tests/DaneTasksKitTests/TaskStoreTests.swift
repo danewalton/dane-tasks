@@ -133,7 +133,7 @@ final class TaskStoreTests: XCTestCase {
         XCTAssertTrue(store.outbox.isEmpty)
     }
 
-    func testMoveToAnotherSectionWaitsForServerConfirmation() async throws {
+    func testMoveToAnotherSectionShowsAtOnceAndSavesInTheBackground() async throws {
         let gate = Gate()
         let item = try XCTUnwrap(Fixture.state().item(id: Fixture.milkID))
         let moved = edited(item) { $0.sectionID = Fixture.produceID; $0.sortOrder = -1 }
@@ -145,13 +145,15 @@ final class TaskStoreTests: XCTestCase {
 
         let task = Task { await store.move(itemID: Fixture.milkID, toList: Fixture.groceriesID, section: Fixture.produceID) }
         await gate.waitForRequest()
-        XCTAssertEqual(store.state.item(id: Fixture.milkID)?.sectionID, Fixture.dairyID)
+        XCTAssertEqual(store.state.item(id: Fixture.milkID)?.sectionID, Fixture.produceID)
         XCTAssertTrue(store.isOrganizing)
 
         await gate.open()
         await task.value
 
-        XCTAssertEqual(store.state.item(id: Fixture.milkID), moved)
+        XCTAssertEqual(store.state.item(id: Fixture.milkID)?.sectionID, Fixture.produceID)
+        XCTAssertEqual(store.state.item(id: Fixture.milkID)?.sortOrder, -1)
+        XCTAssertFalse(store.isOrganizing)
         let request = try XCTUnwrap(server.requests.first)
         XCTAssertEqual(MockServer.describe(request), "PATCH /api/items/\(Fixture.milkID)")
         XCTAssertEqual(try bodyObject(request), ["list_id": Fixture.groceriesID, "section_id": Fixture.produceID, "sort_order": -1])

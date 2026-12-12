@@ -170,18 +170,43 @@ final class OrganizationTests: XCTestCase {
         let store = TaskStore(api: server.client, cache: nil, initialState: state)
         let ordering = Task { await store.move(itemID: "c", toList: Fixture.groceriesID, section: nil, before: "a") }
         await gate.waitForRequest()
-        await store.reorderList(id: Fixture.groceriesID, before: "work")
-        XCTAssertEqual(server.requests.count, 1)
-        XCTAssertTrue(store.alertMessage?.contains("Wait") == true)
+        XCTAssertEqual(store.state.items(inList: Fixture.groceriesID, section: nil).map(\.id), ["c", "a", "b"], "shown before it is saved")
+        // A second drop is accepted while the first is saving, and shown at once.
+        XCTAssertEqual(store.beginMove(itemID: "c", toList: Fixture.groceriesID, section: nil), .applied)
+        XCTAssertEqual(store.state.items(inList: Fixture.groceriesID, section: nil).map(\.id), ["a", "b", "c"])
+        XCTAssertEqual(server.requests.count, 1, "saves go out one at a time")
         let completing = Task { await store.complete(itemID: "a") }
         for _ in 0..<20 { await Task.yield() }
         XCTAssertEqual(server.requests.count, 1, "other writes wait for ordering to finish")
         await gate.open()
         await ordering.value
         await completing.value
-        XCTAssertEqual(server.requests.map(\.httpMethod), ["PATCH", "PATCH", "PATCH", "POST"])
+        XCTAssertEqual(server.requests.map(\.httpMethod), Array(repeating: "PATCH", count: 6) + ["POST"])
         XCTAssertTrue(store.state.item(id: "a")!.isCompleted)
         XCTAssertEqual(store.state.item(id: "a")?.sortOrder, -2)
+    }
+
+    func testDropIsShownBeforeItIsSavedAndUndoneExactlyWhenSavingFails() async throws {
+        let state = try fixture()
+        let gate = Gate()
+        let server = MockServer { request in
+            if request.httpMethod == "PATCH" {
+                await gate.wait()
+                return Respond.error(503, code: "unavailable", message: "Try later")
+            }
+            return Respond.json(state)
+        }
+        let store = TaskStore(api: server.client, cache: nil, initialState: state)
+        XCTAssertEqual(store.beginMove(itemID: "c", toList: "work", section: nil), .applied)
+        XCTAssertEqual(store.state.item(id: "c")?.listID, "work")
+        XCTAssertTrue(store.isOrganizing)
+        XCTAssertEqual(store.beginMove(itemID: "c", toList: "work", section: nil), .unchanged)
+        await gate.waitForRequest()
+        await gate.open()
+        await store.waitUntilOrganized()
+        XCTAssertEqual(store.state, state, "unsaved drops are undone")
+        XCTAssertTrue(store.alertMessage?.contains("Showing the saved state") == true)
+        XCTAssertFalse(store.isOrganizing)
     }
 
     func testCompletedItemsReorderIndependentlyAndRecoveryRefreshUnblocksOrdering() async throws {
