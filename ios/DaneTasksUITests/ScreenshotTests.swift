@@ -20,6 +20,7 @@ final class ScreenshotTests: XCTestCase {
         if environment["SCREENSHOT_TYPE"] == "large" {
             arguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityL"]
         }
+        if name.contains("DragHover") { arguments += ["-listsLayout", "list"] }
         app.launchArguments = arguments
         app.launch()
         app.tabBars.buttons["Settings"].tap()
@@ -80,6 +81,43 @@ final class ScreenshotTests: XCTestCase {
         app.tabBars.buttons["Search"].tap()
         pause()
         shoot("search")
+    }
+
+    /// Holds each drag over a target so frames recorded outside the test show the previews.
+    func testDragHoverStates() async throws {
+        app.tabBars.buttons["Lists"].tap()
+        pause()
+        func hold(_ source: String, to destination: String, dx: CGFloat = 0.4, dy: CGFloat = 0.5, name: String) {
+            cell(source).coordinate(withNormalizedOffset: CGVector(dx: 0.45, dy: 0.5))
+                .press(
+                    forDuration: 0.8,
+                    thenDragTo: cell(destination).coordinate(withNormalizedOffset: CGVector(dx: dx, dy: dy)),
+                    withVelocity: .slow,
+                    thenHoldForDuration: 3
+                )
+            Thread.sleep(forTimeInterval: 1)
+            shoot(name)
+        }
+        hold("work", to: "personal", name: "drag-list-into-folder")
+        hold("travel", to: "groceries", dy: 0.95, name: "drag-list-out-of-folder")
+        hold("reading", to: "work", dy: 0.95, name: "drag-list-within-folder")
+
+        // A launch argument overrides the saved layout, so relaunch to switch.
+        app.terminate()
+        var arguments = app.launchArguments
+        if let index = arguments.firstIndex(of: "-listsLayout") { arguments[index + 1] = "blocks" }
+        app.launchArguments = arguments
+        app.launch()
+        app.tabBars.buttons["Lists"].tap()
+        pause()
+        shoot("blocks-start")
+        hold("work", to: "personal", name: "drag-block-into-folder")
+        hold("groceries", to: "fitness", dx: 0.1, name: "drag-block-within-folder")
+        hold("travel", to: "personal", dy: 0.1, name: "drag-block-out-of-folder")
+    }
+
+    private func cell(_ id: String) -> XCUIElement {
+        app.cells["organization-row-\(id)"]
     }
 
     private func pause() {
