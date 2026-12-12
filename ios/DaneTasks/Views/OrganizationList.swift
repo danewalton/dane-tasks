@@ -30,6 +30,7 @@ struct OrganizationList<Row: Identifiable, Drop: OrganizationDrop, Content: View
     var heading: String?
     var swipeActions: (Row, Bool) -> UISwipeActionsConfiguration? = { _, _ in nil }
     var accompanyingRows: (Row) -> [String] = { _ in [] }
+    var hidesSeparatorBetween: (Row, Row) -> Bool = { _, _ in false }
     /// Rows that open when a drag rests on them, such as a collapsed folder or section.
     var canSpringLoad: (Row) -> Bool = { _ in false }
     var springLoad: (Row) -> Void = { _ in }
@@ -156,6 +157,18 @@ struct OrganizationList<Row: Identifiable, Drop: OrganizationDrop, Content: View
                 }
                 var configuration = UICollectionLayoutListConfiguration(appearance: .insetGrouped)
                 configuration.headerMode = .none
+                configuration.itemSeparatorHandler = { [weak self] indexPath, separator in
+                    guard let self,
+                          case .row(let id)? = self.dataSource.itemIdentifier(for: indexPath),
+                          let index = self.rows.firstIndex(where: { $0.id == id }),
+                          self.rows.indices.contains(index + 1),
+                          self.owner.hidesSeparatorBetween(self.rows[index], self.rows[index + 1]) else {
+                        return separator
+                    }
+                    var separator = separator
+                    separator.bottomSeparatorVisibility = .hidden
+                    return separator
+                }
                 configuration.leadingSwipeActionsConfigurationProvider = { [weak self] in self?.swipes(at: $0, leading: true) }
                 configuration.trailingSwipeActionsConfigurationProvider = { [weak self] in self?.swipes(at: $0, leading: false) }
                 return NSCollectionLayoutSection.list(using: configuration, layoutEnvironment: environment)
