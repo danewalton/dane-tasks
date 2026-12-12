@@ -8,7 +8,11 @@ final class OrganizationDragTests: XCTestCase {
     override func setUp() async throws {
         continueAfterFailure = false
         _ = try await server("/reset", method: "POST")
-        app.launchArguments = ["-serverURL", "http://127.0.0.1:\(fixturePort)"]
+        // The layout is a saved setting, so each test says which one it starts in. The toggle test
+        // changes it itself, which a launch argument would hide.
+        var arguments = ["-serverURL", "http://127.0.0.1:\(fixturePort)"]
+        if !name.contains("Toggle") { arguments += ["-listsLayout", name.contains("Blocks") ? "blocks" : "list"] }
+        app.launchArguments = arguments
         app.launch()
         app.tabBars.buttons["Settings"].tap()
         let token = app.secureTextFields.firstMatch
@@ -77,14 +81,14 @@ final class OrganizationDragTests: XCTestCase {
         cell("home").tap()
         XCTAssertFalse(cell("groceries").exists)
         drag("errands", onto: "home")
-        let nested = try await record("errands", in: "lists")
+        let nested = try await record("errands", in: "lists") { $0["folder_id"] as? String == "home" }
         XCTAssertEqual(nested["folder_id"] as? String, "home")
         cell("home").tap()
         XCTAssertTrue(cell("errands").waitForExistence(timeout: 3))
         drag("errands", onto: "work", x: 0.1, y: 0.95)
-        let standalone = try await record("errands", in: "lists")
+        let standalone = try await record("errands", in: "lists") { $0["folder_id"] is NSNull }
         XCTAssertTrue(standalone["folder_id"] is NSNull)
-        XCTAssertLessThan(cell("inbox").frame.minY, cell("home").frame.minY)
+        XCTAssertLessThan(app.buttons["smart-tile-inbox"].frame.minY, cell("home").frame.minY)
         XCTAssertGreaterThan(cell("errands").frame.minY, cell("work").frame.minY)
     }
 
@@ -95,23 +99,32 @@ final class OrganizationDragTests: XCTestCase {
         XCTAssertGreaterThan(cell("groceries").frame.minY, cell("home").frame.minY)
         let list = try await record("groceries", in: "lists")
         XCTAssertEqual(list["folder_id"] as? String, "home")
+        var folderRank = 0, workRank = 0
+        for _ in 0..<50 {
+            let saved = try await server("/inspect")
+            folderRank = try XCTUnwrap((saved["folders"] as? [[String: Any]])?.first?["sort_order"] as? Int)
+            workRank = try XCTUnwrap((saved["lists"] as? [[String: Any]])?.first { $0["id"] as? String == "work" }?["sort_order"] as? Int)
+            if folderRank > workRank { break }
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        XCTAssertGreaterThan(folderRank, workRank)
         let state = try await server("/inspect")
         XCTAssertEqual((state["items"] as? [Any])?.count, 6)
-        XCTAssertLessThan(cell("inbox").frame.minY, cell("errands").frame.minY)
+        XCTAssertLessThan(app.buttons["smart-tile-inbox"].frame.minY, cell("errands").frame.minY)
     }
 
     func testTaskMovesIntoEmptyCollapsedSectionAndBackOut() async throws {
         openGroceries()
         drag("bread", onto: "dairy")
-        var saved = try await record("bread", in: "items")
+        var saved = try await record("bread", in: "items") { $0["section_id"] as? String == "dairy" }
         XCTAssertEqual(saved["section_id"] as? String, "dairy")
         cell("produce").tap()
         drag("bread", onto: "produce")
-        saved = try await record("bread", in: "items")
+        saved = try await record("bread", in: "items") { $0["section_id"] as? String == "produce" }
         XCTAssertEqual(saved["section_id"] as? String, "produce")
         cell("produce").tap()
         drag("bread", onto: "cheese", x: 0.04, y: 0.95)
-        saved = try await record("bread", in: "items")
+        saved = try await record("bread", in: "items") { $0["section_id"] is NSNull }
         XCTAssertTrue(saved["section_id"] is NSNull, "\(saved)")
         XCTAssertEqual(saved["list_id"] as? String, "groceries")
         XCTAssertLessThan(cell("bread").frame.minY, cell("dairy").frame.minY)
@@ -123,7 +136,7 @@ final class OrganizationDragTests: XCTestCase {
         cell("other-lists").tap()
         XCTAssertTrue(cell("work").waitForExistence(timeout: 3))
         drag("bread", onto: "work")
-        let saved = try await record("bread", in: "items")
+        let saved = try await record("bread", in: "items") { $0["list_id"] as? String == "work" }
         XCTAssertEqual(saved["list_id"] as? String, "work")
         XCTAssertTrue(saved["section_id"] is NSNull)
         XCTAssertFalse(cell("bread").exists)
@@ -135,10 +148,46 @@ final class OrganizationDragTests: XCTestCase {
         XCTAssertTrue(app.alerts.firstMatch.waitForExistence(timeout: 3))
         app.alerts.buttons["OK"].tap()
         try await assertOrder(["alpha", "bravo", "charlie"])
-        XCTAssertTrue(cell("alpha").exists)
+        XCTAssertLessThan(cell("alpha").frame.minY, cell("bravo").frame.minY)
         XCTAssertFalse(app.cells["organization-gap"].exists)
         drag("alpha", onto: "charlie", y: 0.95)
         try await assertOrder(["bravo", "charlie", "alpha"])
+    }
+
+    func testBlocksLayoutMovesListIntoFolderAndBackOut() async throws {
+        app.tabBars.buttons["Lists"].tap()
+        XCTAssertTrue(cell("errands").waitForExistence(timeout: 3))
+        drag("errands", onto: "home")
+        let nested = try await record("errands", in: "lists") { $0["folder_id"] as? String == "home" }
+        XCTAssertEqual(nested["folder_id"] as? String, "home")
+        drag("errands", onto: "work", x: 0.1, y: 0.5)
+        let standalone = try await record("errands", in: "lists") { $0["folder_id"] is NSNull }
+        XCTAssertTrue(standalone["folder_id"] is NSNull)
+        XCTAssertLessThan(cell("errands").frame.minY, cell("work").frame.minY + 1)
+    }
+
+    func testBlocksLayoutCancellationSavesNothing() async throws {
+        app.tabBars.buttons["Lists"].tap()
+        XCTAssertTrue(cell("errands").waitForExistence(timeout: 3))
+        let end = app.navigationBars["Lists"].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.2))
+        cell("errands").coordinate(withNormalizedOffset: CGVector(dx: 0.45, dy: 0.5))
+            .press(forDuration: 0.7, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.3)
+        XCTAssertFalse(app.cells["organization-gap"].exists)
+        XCTAssertTrue(cell("errands").exists)
+        let state = try await server("/inspect")
+        XCTAssertEqual((state["patches"] as? [Any])?.count, 0)
+    }
+
+    func testToggleLayoutBetweenListAndBlocks() async throws {
+        app.tabBars.buttons["Lists"].tap()
+        let width = app.collectionViews["organization-list"].frame.width
+        app.buttons["View Options"].tap()
+        app.buttons["Blocks"].tap()
+        XCTAssertTrue(cell("work").waitForExistence(timeout: 3))
+        XCTAssertLessThan(cell("work").frame.width, width * 0.6)
+        app.buttons["View Options"].tap()
+        app.buttons["List"].tap()
+        XCTAssertGreaterThan(cell("work").frame.width, width * 0.8)
     }
 
     func testEdgeScrollReachesOffscreenRows() async throws {
@@ -165,8 +214,7 @@ final class OrganizationDragTests: XCTestCase {
     }
 
     func testTriageTapsAndNativeSwipesStillWorkFromListsTab() async throws {
-        app.tabBars.buttons["Lists"].tap()
-        cell("inbox").tap()
+        openInboxFromLists()
         text("Alpha").tap()
         XCTAssertTrue(app.navigationBars["Edit Title"].waitForExistence(timeout: 3))
         app.buttons["Cancel"].tap()
@@ -177,7 +225,7 @@ final class OrganizationDragTests: XCTestCase {
         XCTAssertEqual((unchanged["patches"] as? [Any])?.count, 0)
         cell("charlie").swipeRight()
         if app.buttons["Done"].exists { app.buttons["Done"].tap() }
-        let completed = try await record("charlie", in: "items")
+        let completed = try await record("charlie", in: "items") { $0["completed_at"] is String }
         XCTAssertNotNil(completed["completed_at"] as? String)
         cell("bravo").swipeLeft()
         app.buttons["Delete"].tap()
@@ -221,11 +269,28 @@ final class OrganizationDragTests: XCTestCase {
         if cell("produce").buttons.firstMatch.value as? String == "Collapsed" { cell("produce").tap() }
     }
 
-    private func record(_ id: String, in key: String) async throws -> [String: Any] {
-        let state = try await server("/inspect")
-        let records = try XCTUnwrap(state[key] as? [[String: Any]])
-        return try XCTUnwrap(records.first { $0["id"] as? String == id })
+    /// Drops show at once and save in the background, so wait for the saved record to match.
+    private func record(
+        _ id: String,
+        in key: String,
+        until matches: ([String: Any]) -> Bool = { _ in true }
+    ) async throws -> [String: Any] {
+        var found: [String: Any] = [:]
+        for _ in 0..<50 {
+            let state = try await server("/inspect")
+            let records = try XCTUnwrap(state[key] as? [[String: Any]])
+            found = try XCTUnwrap(records.first { $0["id"] as? String == id })
+            if matches(found) { break }
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        return found
     }
+
+    private func openInboxFromLists() {
+        app.tabBars.buttons["Lists"].tap()
+        app.buttons["smart-tile-inbox"].tap()
+    }
+
 
     private func text(_ title: String) -> XCUIElement {
         app.descendants(matching: .any).matching(identifier: title).firstMatch
