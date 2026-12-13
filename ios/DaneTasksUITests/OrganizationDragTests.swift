@@ -57,13 +57,16 @@ final class OrganizationDragTests: XCTestCase {
 
     func testTitlesStayPinnedWhenContentIsPulledAndScrolled() {
         assertTitleStaysPinned("Inbox")
+        assertListExtendsBehindTabBar()
         app.tabBars.buttons["Today"].tap()
         assertTitleStaysPinned("Today")
         app.tabBars.buttons["Lists"].tap()
         assertTitleStaysPinned("Lists")
+        assertListExtendsBehindTabBar()
 
         cell("work").tap()
         assertTitleStaysPinned("Work")
+        assertListExtendsBehindTabBar()
     }
 
     func testInboxDropPersistsAndSurvivesRefresh() async throws {
@@ -271,8 +274,9 @@ final class OrganizationDragTests: XCTestCase {
         _ = try await server("/reset", method: "POST", body: ["long": true])
         try await refresh()
         XCTAssertTrue(text("Task 0").waitForExistence(timeout: 3))
-        let list = app.collectionViews["organization-list"]
-        let end = list.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.97))
+        let tabBar = app.tabBars.firstMatch
+        let end = tabBar.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0))
+            .withOffset(CGVector(dx: 0, dy: -20))
         cell("alpha").coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.5))
             .press(forDuration: 0.7, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 3)
         let state = try await server("/inspect")
@@ -365,6 +369,14 @@ final class OrganizationDragTests: XCTestCase {
 
     private func cell(_ id: String) -> XCUIElement {
         app.cells["organization-row-\(id)"]
+    }
+
+    private func assertListExtendsBehindTabBar(file: StaticString = #filePath, line: UInt = #line) {
+        let list = app.collectionViews["organization-list"]
+        let tabBar = app.tabBars.firstMatch
+        XCTAssertTrue(list.waitForExistence(timeout: 5), file: file, line: line)
+        XCTAssertTrue(tabBar.exists, file: file, line: line)
+        XCTAssertGreaterThanOrEqual(list.frame.maxY, tabBar.frame.maxY - 1, file: file, line: line)
     }
 
     private func assertTitleStaysPinned(_ title: String, file: StaticString = #filePath, line: UInt = #line) {

@@ -88,6 +88,7 @@ struct ListsOverviewView: View {
             },
             content: rowView
         )
+        .ignoresSafeArea(.container, edges: .bottom)
         .navigationTitle("Lists")
         .navigationBarTitleDisplayMode(.inline)
         .navigationDestination(item: $openedListID) { id in

@@ -74,6 +74,7 @@ struct InboxContentView: View {
                 ))
             }
         }
+        .ignoresSafeArea(.container, edges: .bottom)
         .overlay {
             if items.isEmpty {
                 ContentUnavailableView("Inbox Zero", systemImage: "tray", description: Text("New captures land here."))

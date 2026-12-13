@@ -26,22 +26,33 @@ enum BadgeText {
     }
 }
 
+private struct CaptureButtonClearanceKey: EnvironmentKey {
+    static let defaultValue: CGFloat = 0
+}
+
+extension EnvironmentValues {
+    /// Bottom scroll-content clearance for the floating Quick Capture button.
+    var captureButtonClearance: CGFloat {
+        get { self[CaptureButtonClearanceKey.self] }
+        set { self[CaptureButtonClearanceKey.self] = newValue }
+    }
+}
+
 /// The floating "+" button that opens Quick Capture.
 private struct CaptureButtonModifier: ViewModifier {
     @Environment(AppRouter.self) private var router
     @ScaledMetric(relativeTo: .title) private var size: CGFloat = 56
     private let buttonPadding: CGFloat = 20
 
+    private var clearance: CGFloat {
+        router.isComposing ? 0 : size + buttonPadding * 2
+    }
+
     func body(content: Content) -> some View {
         content
-            // Reserve the floating button's space instead of letting it cover rows.
-            .safeAreaInset(edge: .bottom, spacing: 0) {
-                if !router.isComposing {
-                    Color.clear
-                        .frame(height: size + buttonPadding * 2)
-                        .allowsHitTesting(false)
-                }
-            }
+            // Reserve scrollable bottom clearance without clipping the list above the tab bar.
+            .contentMargins(.bottom, clearance, for: .scrollContent)
+            .environment(\.captureButtonClearance, clearance)
             .overlay(alignment: .bottomTrailing) {
                 if !router.isComposing {
                     button

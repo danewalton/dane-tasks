@@ -82,6 +82,7 @@ struct ListContentView: View {
             },
             content: rowView
         )
+        .ignoresSafeArea(.container, edges: .bottom)
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
                 Menu {

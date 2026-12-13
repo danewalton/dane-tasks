@@ -12,6 +12,7 @@ import UIKit
 struct OrganizationList<Row: Identifiable, Drop: OrganizationDrop, Content: View>: UIViewControllerRepresentable where Row.ID == String {
     @Environment(TaskStore.self) private var store
     @Environment(AppRouter.self) private var router
+    @Environment(\.captureButtonClearance) private var bottomClearance
 
     let rows: [Row]
     /// The rows as they are right now. Read straight after a drop is accepted,
@@ -98,6 +99,7 @@ struct OrganizationList<Row: Identifiable, Drop: OrganizationDrop, Content: View
             dataSource = UICollectionViewDiffableDataSource<Section, Entry>(collectionView: collectionView) { collection, index, entry in
                 collection.dequeueConfiguredReusableCell(using: registration, for: index, item: entry)
             }
+            applyBottomInset()
             applyLayoutIfNeeded()
             render(animated: false)
         }
@@ -106,8 +108,15 @@ struct OrganizationList<Row: Identifiable, Drop: OrganizationDrop, Content: View
             self.owner = owner
             rowsOverride = nil
             guard isViewLoaded, dataSource != nil else { return }
+            applyBottomInset()
             if applyLayoutIfNeeded() { return }
             render(animated: true)
+        }
+
+        private func applyBottomInset() {
+            let bottom = owner.bottomClearance
+            guard collectionView.contentInset.bottom != bottom else { return }
+            collectionView.contentInset.bottom = bottom
         }
 
         @objc private func refreshState() {
