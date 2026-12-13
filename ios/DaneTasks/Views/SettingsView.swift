@@ -11,8 +11,7 @@ struct SettingsView: View {
 
     @State private var serverURL = ""
     @State private var token = ""
-    @State private var saveMessage: String?
-    @State private var saveFailed = false
+    @State private var saveError: String?
     @State private var isConfirmingRemoveToken = false
     @State private var isTestingPush = false
     @State private var testPushResult: String?
@@ -28,6 +27,15 @@ struct SettingsView: View {
         }
         .scrollDismissesKeyboard(.interactively)
         .navigationTitle("Settings")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .confirmationAction) {
+                Button("Save") { save() }
+                    .fontWeight(.semibold)
+                    .disabled(serverURL.trimmingCharacters(in: .whitespaces).isEmpty)
+                    .accessibilityHint("Save connection settings")
+            }
+        }
         .onAppear {
             serverURL = settings.serverURL
         }
@@ -44,7 +52,7 @@ struct SettingsView: View {
                     store.alertMessage = error.localizedDescription
                     return
                 }
-                saveMessage = nil
+                saveError = nil
                 Haptics.warning()
             }
             Button("Cancel", role: .cancel) {}
@@ -92,6 +100,7 @@ struct SettingsView: View {
                     .textContentType(.URL)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
+                    .onChange(of: serverURL) { _, _ in saveError = nil }
             }
 
             HStack(spacing: 12) {
@@ -103,6 +112,7 @@ struct SettingsView: View {
                 )
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
+                .onChange(of: token) { _, _ in saveError = nil }
             }
 
             if settings.hasToken {
@@ -110,44 +120,27 @@ struct SettingsView: View {
                     isConfirmingRemoveToken = true
                 }
             }
+            if let saveError {
+                Label(saveError, systemImage: "exclamationmark.triangle.fill")
+                    .font(.footnote)
+                    .foregroundStyle(.red)
+            }
         } header: {
             Text("Connection")
         } footer: {
             Text("Your token stays on this iPhone and is never shown again. Leave the token empty to keep the one you saved.")
         }
-
-        Section {
-            Button { save() } label: {
-                Text("Save").fontWeight(.semibold).frame(maxWidth: .infinity)
-            }
-            .buttonStyle(.borderedProminent)
-            .controlSize(.large)
-            .disabled(serverURL.trimmingCharacters(in: .whitespaces).isEmpty)
-            .listRowBackground(Color.clear)
-            .listRowSeparator(.hidden)
-            .listRowInsets(EdgeInsets())
-            if let saveMessage {
-                Label(saveMessage, systemImage: saveFailed ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
-                    .font(.footnote)
-                    .foregroundStyle(saveFailed ? Color.red : Color.green)
-                    .frame(maxWidth: .infinity)
-                    .listRowBackground(Color.clear)
-                    .listRowSeparator(.hidden)
-            }
-        }
     }
 
     private func save() {
         if let error = settings.save(serverURL: serverURL, token: token) {
-            saveMessage = error
-            saveFailed = true
+            saveError = error
             Haptics.warning()
             return
         }
         serverURL = settings.serverURL
         token = ""
-        saveMessage = "Saved."
-        saveFailed = false
+        saveError = nil
         Haptics.success()
         Task {
             if settings.isConfigured {

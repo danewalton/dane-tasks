@@ -37,6 +37,7 @@ struct InboxView: View {
 struct InboxContentView: View {
     @Environment(TaskStore.self) private var store
 
+    @State private var isScrolled = false
     @State private var showsCompleted = false
     @State private var isAddingItem = false
     @State private var editingTitle: TaskItem?
@@ -62,7 +63,8 @@ struct InboxContentView: View {
             },
             label: { _ in "Move here" },
             perform: perform,
-            swipeActions: { OrganizationSwipeActions.task($0, leading: $1, store: store) }
+            swipeActions: { OrganizationSwipeActions.task($0, leading: $1, store: store) },
+            scrollStateChanged: { isScrolled = $0 }
         ) { item in
             if isSelecting {
                 selectionRow(item)
@@ -78,6 +80,10 @@ struct InboxContentView: View {
                 ContentUnavailableView("Inbox Zero", systemImage: "tray", description: Text("New captures land here."))
             }
         }
+        .navigationTitle("Inbox")
+        .navigationBarTitleDisplayMode(isScrolled
+            ? NavigationBarItem.TitleDisplayMode.inline
+            : NavigationBarItem.TitleDisplayMode.large)
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
                 if isSelecting {

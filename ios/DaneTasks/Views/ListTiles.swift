@@ -106,9 +106,9 @@ struct ListTile<Actions: View>: View {
                     actions()
                 } label: {
                     Image(systemName: "ellipsis")
-                        .font(.footnote.weight(.bold))
-                        .foregroundStyle(.secondary)
-                        .frame(width: 36, height: 32)
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(.tertiary)
+                        .frame(width: 44, height: 44)
                         .contentShape(Rectangle())
                 }
                 .tint(Color(.secondaryLabel))

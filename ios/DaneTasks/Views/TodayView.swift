@@ -209,7 +209,10 @@ private struct OverdueHeader: View {
             }
             VStack(alignment: .leading, spacing: 4) {
                 title
-                rescheduleMenu
+                HStack {
+                    Spacer(minLength: 0)
+                    rescheduleMenu
+                }
             }
         }
         .textCase(nil)
@@ -233,6 +236,7 @@ private struct OverdueHeader: View {
         } label: {
             Text("Reschedule")
                 .font(.subheadline)
+                .fixedSize(horizontal: true, vertical: false)
         }
         .accessibilityLabel("Reschedule \(count) overdue tasks")
     }

@@ -303,9 +303,11 @@ struct QuickCaptureSheet: View {
                     MetaLabel(text: placeName(for: item))
                     if let dueAt = item.dueAt {
                         MetaLabel(text: BadgeText.string(for: dueAt), systemImage: "calendar")
+                            .accessibilityLabel("Due \(BadgeText.string(for: dueAt))")
                     }
                     if let remindAt = item.remindAt, remindAt != item.dueAt {
                         MetaLabel(text: BadgeText.string(for: remindAt), systemImage: "bell.fill")
+                            .accessibilityLabel("Reminder \(BadgeText.string(for: remindAt))")
                     }
                     if let recurrence = item.recurrence {
                         MetaLabel(text: recurrence.label, systemImage: "repeat")

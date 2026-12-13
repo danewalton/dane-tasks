@@ -14,6 +14,7 @@ struct ListsOverviewView: View {
     @State private var renamingFolder: TaskFolder?
     @State private var renameText = ""
     @State private var openedListID: String?
+    @State private var isScrolled = false
     /// Collapsed folder IDs, joined with commas. IDs are ULIDs, so they never contain a comma.
     @AppStorage("collapsedFolders") private var collapsedRaw = ""
 
@@ -46,11 +47,23 @@ struct ListsOverviewView: View {
                 case .list(let folderID): .tile(inGroup: folderID != nil)
                 }
             },
-            pinned: AnyView(SmartTilesRow(openInbox: {
-                openedListID = store.state.inbox?.id
-            })),
+            pinned: AnyView(
+                VStack(alignment: .leading, spacing: 0) {
+                    SmartTilesRow(openInbox: {
+                        openedListID = store.state.inbox?.id
+                    })
+                    if layout == .list, !rows.isEmpty {
+                        Text("My Lists")
+                            .font(.title3.weight(.bold))
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.leading, 4)
+                            .padding(.top, 16)
+                            .accessibilityAddTraits(.isHeader)
+                    }
+                }
+            ),
             pinnedHeight: SmartTilesRow.height(stacked: dynamicTypeSize.isAccessibilitySize),
-            heading: rows.isEmpty ? nil : "My Lists",
+            heading: layout == .blocks && !rows.isEmpty ? "My Lists" : nil,
             swipeActions: { row, leading in
                 guard !leading, row.kind != .inbox else { return nil }
                 let action = UIContextualAction(style: .destructive, title: "Delete") { _, _, finish in
@@ -74,9 +87,13 @@ struct ListsOverviewView: View {
                 if case .folder = row.kind { toggleCollapsed(row.id) }
                 else { openedListID = row.id }
             },
+            scrollStateChanged: { isScrolled = $0 },
             content: rowView
         )
         .navigationTitle("Lists")
+        .navigationBarTitleDisplayMode(isScrolled
+            ? NavigationBarItem.TitleDisplayMode.inline
+            : NavigationBarItem.TitleDisplayMode.large)
         .navigationDestination(item: $openedListID) { id in
             if id == store.state.inbox?.id {
                 InboxContentView()
@@ -220,11 +237,11 @@ struct ListsOverviewView: View {
                     .foregroundStyle(.primary)
                     .lineLimit(1)
                 Spacer()
-                Text("\(count)")
-                    .font(.system(.body, design: .rounded))
+                Text(count == 1 ? "1 list" : "\(count) lists")
+                    .font(.caption.weight(.medium))
                     .foregroundStyle(.secondary)
             }
-            .accessibilityLabel("Folder \(folder.name), \(count) lists")
+            .accessibilityLabel("Folder \(folder.name), \(count) \(count == 1 ? "list" : "lists")")
             .accessibilityElement(children: .combine)
             .accessibilityAddTraits(.isButton)
             .accessibilityAction { toggleCollapsed(folder.id) }
@@ -233,8 +250,10 @@ struct ListsOverviewView: View {
             .accessibilityActions { folderMenu(folder) }
             Menu { folderMenu(folder) } label: {
                 Image(systemName: "ellipsis")
-                    .foregroundStyle(.secondary)
-                    .frame(width: 32, height: 32)
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(.tertiary)
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
             }
             .tint(Color(.secondaryLabel))
             .accessibilityLabel("Actions for \(folder.name)")
@@ -265,18 +284,21 @@ struct ListsOverviewView: View {
                     .lineLimit(1)
                 Spacer()
                 Text("\(store.state.openCount(listID: list.id))")
-                    .font(.system(.body, design: .rounded))
+                    .font(.caption.weight(.medium))
                     .foregroundStyle(.secondary)
             }
             .padding(.leading, nested ? OrganizationLayout.indent : 0)
             .accessibilityElement(children: .combine)
             .accessibilityAddTraits(.isButton)
+            .accessibilityLabel("List \(list.name), \(store.state.openCount(listID: list.id)) open tasks")
             .accessibilityAction { openedListID = list.id }
             .accessibilityActions { listAccessibilityActions(list) }
             Menu { listMenu(list) } label: {
                 Image(systemName: "ellipsis")
-                    .foregroundStyle(.secondary)
-                    .frame(width: 32, height: 32)
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(.tertiary)
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
             }
             .tint(Color(.secondaryLabel))
             .accessibilityLabel("Actions for \(list.name)")

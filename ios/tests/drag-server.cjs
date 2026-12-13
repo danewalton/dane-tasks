@@ -100,6 +100,35 @@ function seedDemo() {
     notified_at: null, created_at: time, updated_at: time,
   }));
 }
+
+function tomorrowAt(timeZone, hour) {
+  const parts = new Intl.DateTimeFormat("en-US", {
+    timeZone,
+    year: "numeric",
+    month: "numeric",
+    day: "numeric",
+  }).formatToParts(new Date());
+  const values = Object.fromEntries(parts.map(part => [part.type, part.value]));
+  const localDate = new Date(Date.UTC(
+    Number(values.year),
+    Number(values.month) - 1,
+    Number(values.day) + 1,
+    hour,
+  ));
+  const offsetName = new Intl.DateTimeFormat("en-US", {
+    timeZone,
+    timeZoneName: "longOffset",
+  }).formatToParts(localDate).find(part => part.type === "timeZoneName")?.value;
+  const offset = offsetName?.match(/^GMT([+-])(\d{2}):(\d{2})$/);
+  if (offsetName !== "GMT" && !offset) {
+    throw new Error(`Could not determine UTC offset for ${timeZone}`);
+  }
+  const offsetMinutes = offset
+    ? (offset[1] === "+" ? 1 : -1) * (Number(offset[2]) * 60 + Number(offset[3]))
+    : 0;
+  return new Date(localDate.getTime() - offsetMinutes * 60_000).toISOString();
+}
+
 reset();
 
 http.createServer(async (req, res) => {
@@ -113,6 +142,18 @@ http.createServer(async (req, res) => {
   if (req.url === "/reset" && req.method === "POST") {
     reset();
     if (body.demo) seedDemo();
+    if (body.detailLong) {
+      const workItems = state.items.filter(item => item.list_id === "work");
+      const template = workItems[workItems.length - 1];
+      for (let i = 1; i <= 20; i++) {
+        state.items.push({
+          ...template,
+          id: `long-work-${i}`,
+          title: `Prepare work item ${i}`,
+          sort_order: state.items.length,
+        });
+      }
+    }
     if (body.long) {
       const template = state.items[0];
       for (let i = 0; i < 40; i++) {
@@ -186,7 +227,15 @@ http.createServer(async (req, res) => {
       state.items.push(...records);
       return reply(201, { items: records, warning: null });
     }
-    const record = { id: `captured-${state.items.length}`, title: body.text, list_id: "inbox", section_id: null, notes: "", raw_input: body.text, due_at: null, remind_at: null, priority: 0, sort_order: 0, completed_at: null, notified_at: null, created_at: time, updated_at: time };
+    const parsedMilkExample = body.text?.trim().toLowerCase().replace(/\s+/g, " ") === "buy milk tomorrow at 5pm";
+    const record = {
+      id: `captured-${state.items.length}`,
+      title: parsedMilkExample ? "Buy milk" : body.text,
+      list_id: "inbox", section_id: null, notes: "", raw_input: body.text,
+      due_at: parsedMilkExample ? tomorrowAt(body.timezone || "UTC", 17) : null,
+      remind_at: null, priority: 0, sort_order: 0, completed_at: null,
+      notified_at: null, created_at: time, updated_at: time,
+    };
     state.items.push(record);
     return reply(200, { items: [record], warning: null });
   }

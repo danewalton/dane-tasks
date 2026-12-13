@@ -131,9 +131,9 @@ struct ItemRowView: View {
     private var actionsMenu: some View {
         Menu { itemActions } label: {
             Image(systemName: "ellipsis")
-                .font(.body.weight(.semibold))
-                .foregroundStyle(Color.secondary)
-                .frame(width: 40, height: 40)
+                .font(.caption.weight(.medium))
+                .foregroundStyle(.tertiary)
+                .frame(width: 44, height: 44)
                 .contentShape(Rectangle())
         }
         // A 40 pt tap area that lays out like one line of text.

@@ -9,6 +9,7 @@ struct ListContentView: View {
     @Environment(TaskStore.self) private var store
 
     let listID: String
+    var onScrollStateChanged: (Bool) -> Void = { _ in }
 
     @State private var showsCompleted = false
     @State private var newItemTarget: NewItemTarget?
@@ -75,6 +76,11 @@ struct ListContentView: View {
                 case .otherLists: showsOtherLists.toggle()
                 default: break
                 }
+            },
+            scrollStateChanged: onScrollStateChanged,
+            standaloneRow: { row in
+                if case .otherLists = row.content { return true }
+                return false
             },
             content: rowView
         )
@@ -193,6 +199,9 @@ struct ListContentView: View {
                 Spacer()
             }
             .foregroundStyle(.secondary)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 12)
+            .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
             .accessibilityElement(children: .combine)
             .accessibilityAddTraits(.isButton)
             .accessibilityAction { showsOtherLists.toggle() }
@@ -335,12 +344,16 @@ struct ListDetailView: View {
     @Environment(TaskStore.self) private var store
 
     let listID: String
+    @State private var isScrolled = false
 
     var body: some View {
         Group {
             if let list = store.state.list(id: listID) {
-                ListContentView(listID: listID)
+                ListContentView(listID: listID, onScrollStateChanged: { isScrolled = $0 })
                     .navigationTitle(list.name)
+                    .navigationBarTitleDisplayMode(isScrolled
+                        ? NavigationBarItem.TitleDisplayMode.inline
+                        : NavigationBarItem.TitleDisplayMode.large)
             } else {
                 ContentUnavailableView("List Not Found", systemImage: "questionmark.folder")
             }

@@ -64,7 +64,7 @@ struct ItemEditorSheet: View {
                     Button("Done") { focus = nil }
                 }
             }
-            .confirmationDialog("Discard your changes?", isPresented: $isConfirmingDiscard, titleVisibility: .visible) {
+            .alert("Discard your changes?", isPresented: $isConfirmingDiscard) {
                 Button("Discard Changes", role: .destructive) { dismiss() }
                 Button("Keep Editing", role: .cancel) {}
             }
@@ -150,7 +150,11 @@ struct ItemEditorSheet: View {
             }
 
             if let checklist {
-                SubtaskSection(checklist: checklist, focus: $focus)
+                if checklist.rows?.isEmpty == true {
+                    EmptySubtaskSection(checklist: checklist, focus: $focus)
+                } else {
+                    SubtaskSection(checklist: checklist, focus: $focus)
+                }
             } else if item.wrappedValue.isPlaceholder {
                 Section("Subtasks") { Text("Subtasks are available after this task syncs.") }
             }
@@ -200,20 +204,44 @@ struct ItemEditorSheet: View {
     /// Today, Tomorrow, Next Week, and None, so the common dates take one tap.
     private func quickDateChips(_ date: Binding<Date?>) -> some View {
         let now = Date()
-        return ChipFlowLayout(spacing: 8, lineSpacing: 8) {
-            ForEach(QuickDate.allCases) { choice in
-                QuickDateChip(
-                    title: choice.rawValue,
-                    isSelected: date.wrappedValue.map { choice.matches($0, now: now) } ?? false
-                ) {
-                    setDate(date, to: choice.date(from: date.wrappedValue, now: Date()))
+        return VStack(alignment: .leading, spacing: 8) {
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 8) {
+                    quickDateChip(.today, date: date, now: now)
+                    quickDateChip(.tomorrow, date: date, now: now)
+                }
+                VStack(alignment: .leading, spacing: 8) {
+                    quickDateChip(.today, date: date, now: now)
+                    quickDateChip(.tomorrow, date: date, now: now)
                 }
             }
-            QuickDateChip(title: "None", isSelected: date.wrappedValue == nil) {
-                setDate(date, to: nil)
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 8) {
+                    quickDateChip(.nextWeek, date: date, now: now)
+                    noneDateChip(date)
+                }
+                VStack(alignment: .leading, spacing: 8) {
+                    quickDateChip(.nextWeek, date: date, now: now)
+                    noneDateChip(date)
+                }
             }
         }
         .padding(.vertical, 4)
+    }
+
+    private func quickDateChip(_ choice: QuickDate, date: Binding<Date?>, now: Date) -> some View {
+        QuickDateChip(
+            title: choice.rawValue,
+            isSelected: date.wrappedValue.map { choice.matches($0, now: now) } ?? false
+        ) {
+            setDate(date, to: choice.date(from: date.wrappedValue, now: Date()))
+        }
+    }
+
+    private func noneDateChip(_ date: Binding<Date?>) -> some View {
+        QuickDateChip(title: "None", isSelected: date.wrappedValue == nil) {
+            setDate(date, to: nil)
+        }
     }
 
     private func setDate(_ date: Binding<Date?>, to value: Date?) {
@@ -315,6 +343,57 @@ private struct QuickDateChip: View {
         .buttonStyle(.plain)
         .accessibilityAddTraits(isSelected ? .isSelected : [])
         .accessibilityLabel("Due \(title)")
+    }
+}
+
+private struct EmptySubtaskSection: View {
+    let checklist: SubtaskChecklist
+    let focus: FocusState<TaskDetailField?>.Binding
+
+    @State private var newTitle = ""
+
+    var body: some View {
+        Section {
+            if let error = checklist.errorMessage {
+                Label(error, systemImage: "exclamationmark.triangle")
+                    .foregroundStyle(.secondary)
+                if checklist.requiresReload {
+                    Text("Reload to check what was saved before making more changes.")
+                }
+                Button("Reload Subtasks") { Task { await checklist.load() } }
+            }
+            if checklist.isLoading {
+                ProgressView("Loading subtasks…")
+            } else if checklist.isSaving {
+                ProgressView("Saving subtask…")
+            }
+            HStack {
+                TextField("New subtask", text: $newTitle)
+                    .focused(focus, equals: .newSubtask)
+                    .submitLabel(.done)
+                    .onSubmit(add)
+                    .accessibilityHint("Enter the first subtask.")
+                Button("Add", action: add)
+                    .accessibilityLabel("Add subtask")
+                    .disabled(newTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+            .disabled(checklist.requiresReload)
+        } header: {
+            Text("Subtasks")
+        } footer: {
+            Text("Subtask changes save immediately, separately from task details.")
+        }
+        .buttonStyle(.borderless)
+        .disabled(checklist.isLoading || checklist.isSaving)
+    }
+
+    private func add() {
+        let title = newTitle
+        Task {
+            if await checklist.add(title: title), newTitle == title {
+                newTitle = ""
+            }
+        }
     }
 }
 

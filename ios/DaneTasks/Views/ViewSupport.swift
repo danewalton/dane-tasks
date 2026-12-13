@@ -30,11 +30,18 @@ enum BadgeText {
 private struct CaptureButtonModifier: ViewModifier {
     @Environment(AppRouter.self) private var router
     @ScaledMetric(relativeTo: .title) private var size: CGFloat = 56
+    private let buttonPadding: CGFloat = 20
 
     func body(content: Content) -> some View {
         content
-            // Lets the last row scroll above the button.
-            .contentMargins(.bottom, 88, for: .scrollContent)
+            // Reserve the floating button's space instead of letting it cover rows.
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                if !router.isComposing {
+                    Color.clear
+                        .frame(height: size + buttonPadding * 2)
+                        .allowsHitTesting(false)
+                }
+            }
             .overlay(alignment: .bottomTrailing) {
                 if !router.isComposing {
                     button
@@ -57,7 +64,7 @@ private struct CaptureButtonModifier: ViewModifier {
                 .contentShape(Circle())
         }
         .buttonStyle(CaptureButtonStyle())
-        .padding(20)
+        .padding(buttonPadding)
         .accessibilityLabel("Quick Capture")
         .accessibilityHint("Add a task by typing it")
     }

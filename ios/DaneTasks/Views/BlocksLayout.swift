@@ -124,7 +124,7 @@ final class BlocksLayout: UICollectionViewLayout {
                     }
                 case .tile(let requestedGroup):
                     let inGroup = requestedGroup && cardTop != nil
-                    if !inGroup {
+                    if !inGroup, cardTop != nil {
                         endRow(spacingAfter: spacing)
                         closeCard()
                     }

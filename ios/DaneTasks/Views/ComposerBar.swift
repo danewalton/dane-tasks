@@ -10,6 +10,8 @@ import SwiftUI
 /// when the host shows the bar in response to a tap. Hosts that scroll should use
 /// `.scrollDismissesKeyboard(.interactively)` (SwiftUI) or `keyboardDismissMode = .interactive` (UIKit).
 struct ComposerBar: View {
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
     var placeholder: String = "New Task"
     var destinationLabel: String?
     var autofocus = false
@@ -47,72 +49,134 @@ struct ComposerBar: View {
     }
 
     private var accessoryRow: some View {
-        HStack(spacing: 8) {
-            if let destinationLabel {
-                Label(destinationLabel, systemImage: "arrow.turn.down.right")
-                    .font(.footnote.weight(.medium))
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 5)
-                    .composerGlass(in: Capsule())
-                    .accessibilityLabel("Adding to \(destinationLabel)")
+        Group {
+            if dynamicTypeSize.isAccessibilitySize {
+                VStack(alignment: .leading, spacing: 8) {
+                    if let destinationLabel {
+                        destinationChip(destinationLabel, allowsWrapping: true)
+                    }
+                    HStack(spacing: 8) {
+                        Spacer(minLength: 0)
+                        repeatButton
+                        doneButton
+                    }
+                }
+            } else {
+                HStack(spacing: 8) {
+                    if let destinationLabel {
+                        destinationChip(destinationLabel, allowsWrapping: false)
+                    }
+                    Spacer(minLength: 0)
+                    repeatButton
+                    doneButton
+                }
             }
-            Spacer(minLength: 0)
-            Menu {
-                RecurrencePicker(selection: $recurrence)
-                    .pickerStyle(.inline)
-            } label: {
-                Label(recurrence?.label ?? "Repeat", systemImage: "repeat")
-                    .font(.subheadline)
-            }
-            .accessibilityLabel("Repeat")
-            .accessibilityValue(recurrence?.label ?? "Never")
-            .disabled(isSubmitting)
-            Button("Done") {
-                Haptics.selectionChanged()
-                isFocused = false
-            }
-            .font(.body.weight(.semibold))
         }
     }
 
+    private func destinationChip(_ label: String, allowsWrapping: Bool) -> some View {
+        Label(label, systemImage: "arrow.turn.down.right")
+            .font(.footnote.weight(.medium))
+            .foregroundStyle(.secondary)
+            .lineLimit(allowsWrapping ? nil : 1)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 5)
+            .composerGlass(in: Capsule())
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("Adding to \(label)")
+            .accessibilityIdentifier("composer.destination")
+    }
+
+    private var repeatButton: some View {
+        Menu {
+            RecurrencePicker(selection: $recurrence)
+                .pickerStyle(.inline)
+        } label: {
+            Label(recurrence?.label ?? "Repeat", systemImage: "repeat")
+                .font(.subheadline)
+        }
+        .accessibilityLabel("Repeat")
+        .accessibilityValue(recurrence?.label ?? "Never")
+        .disabled(isSubmitting)
+    }
+
+    private var doneButton: some View {
+        Button("Done") {
+            Haptics.selectionChanged()
+            isFocused = false
+        }
+        .font(.body.weight(.semibold))
+    }
+
     private var field: some View {
-        HStack(spacing: 10) {
-            Image(systemName: "plus")
-                .font(.footnote.weight(.bold))
-                .foregroundStyle(.white)
-                .frame(width: 24, height: 24)
-                .background(Circle().fill(Color.accentColor))
-                .accessibilityHidden(true)
-
-            TextField(placeholder, text: $text)
-                .focused($isFocused)
-                .submitLabel(.send)
-                .textInputAutocapitalization(.sentences)
-                .onSubmit(submit)
-
-            Button(action: submit) {
-                ZStack {
-                    if isSubmitting {
-                        ProgressView()
-                    } else {
-                        Image(systemName: "arrow.up.circle.fill")
-                            .font(.title)
-                            .foregroundStyle(canSend ? Color.accentColor : Color(.tertiaryLabel))
+        Group {
+            if dynamicTypeSize.isAccessibilitySize {
+                VStack(spacing: 4) {
+                    taskTextField
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    HStack {
+                        plusIcon
+                        Spacer()
+                        addButton
                     }
                 }
-                .frame(width: 32, height: 32)
-                .contentShape(Circle())
+            } else {
+                HStack(spacing: 10) {
+                    plusIcon
+                    taskTextField
+                    addButton
+                }
             }
-            .buttonStyle(.plain)
-            .disabled(!canSend)
-            .accessibilityLabel("Add task")
         }
         .padding(.leading, 12)
         .padding(.trailing, 8)
         .padding(.vertical, 8)
         .composerGlass(in: Capsule())
+    }
+
+    private var plusIcon: some View {
+        Image(systemName: "plus")
+            .font(.footnote.weight(.bold))
+            .foregroundStyle(.white)
+            .frame(width: 24, height: 24)
+            .background(Circle().fill(Color.accentColor))
+            .accessibilityHidden(true)
+    }
+
+    private var taskTextField: some View {
+        Group {
+            if dynamicTypeSize.isAccessibilitySize {
+                TextField(placeholder, text: $text, axis: .vertical)
+                    .lineLimit(1...4)
+            } else {
+                TextField(placeholder, text: $text)
+            }
+        }
+        .focused($isFocused)
+        .submitLabel(.send)
+        .textInputAutocapitalization(.sentences)
+        .onSubmit(submit)
+        .accessibilityIdentifier("composer.taskField")
+    }
+
+    private var addButton: some View {
+        Button(action: submit) {
+            ZStack {
+                if isSubmitting {
+                    ProgressView()
+                } else {
+                    Image(systemName: "arrow.up.circle.fill")
+                        .font(.title)
+                        .foregroundStyle(canSend ? Color.accentColor : Color(.tertiaryLabel))
+                }
+            }
+            .frame(width: 32, height: 32)
+            .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .disabled(!canSend)
+        .accessibilityLabel("Add task")
     }
 
     private func submit() {

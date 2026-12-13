@@ -7,6 +7,7 @@ final class ScreenshotTests: XCTestCase {
     private let app = XCUIApplication()
     private let environment = ProcessInfo.processInfo.environment
     private var fixturePort: String { environment["FIXTURE_PORT"] ?? "18092" }
+    private var originalAppearance: XCUIDevice.Appearance?
     private var screenshotDirectory: String? {
         environment["SCREENSHOT_DIR"].flatMap { $0.isEmpty ? nil : $0 }
     }
@@ -15,8 +16,11 @@ final class ScreenshotTests: XCTestCase {
         try XCTSkipUnless(screenshotDirectory != nil, "Screenshots only run when SCREENSHOT_DIR is set")
         continueAfterFailure = true
         try await resetFixture()
+        if let style = environment["SCREENSHOT_STYLE"] {
+            originalAppearance = XCUIDevice.shared.appearance
+            XCUIDevice.shared.appearance = style == "dark" ? .dark : .light
+        }
         var arguments = ["-serverURL", "http://127.0.0.1:\(fixturePort)"]
-        if environment["SCREENSHOT_STYLE"] == "dark" { arguments += ["-UIUserInterfaceStyle", "Dark"] }
         if environment["SCREENSHOT_TYPE"] == "large" {
             arguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityL"]
         }
@@ -36,6 +40,10 @@ final class ScreenshotTests: XCTestCase {
 
     override func tearDown() {
         app.terminate()
+        if let originalAppearance {
+            XCUIDevice.shared.appearance = originalAppearance
+        }
+        super.tearDown()
     }
 
     func testCaptureScreens() async throws {
@@ -73,10 +81,32 @@ final class ScreenshotTests: XCTestCase {
 
         for name in ["Groceries", "Work"] {
             let row = app.staticTexts[name].firstMatch
-            if row.waitForExistence(timeout: 2) {
+            if name == "Work", environment["SCREENSHOT_TYPE"] == "large" {
+                for _ in 0..<5 where !row.isHittable {
+                    app.swipeUp()
+                    pause()
+                }
+                XCTAssertTrue(row.isHittable, "Work must be visible to open its list")
+            }
+            if row.waitForExistence(timeout: 2), row.isHittable {
                 row.tap()
                 pause()
                 shoot("list-\(name.lowercased())")
+                if name == "Work", environment["SCREENSHOT_TYPE"] == "large" {
+                    let lastTask = app.staticTexts["Prepare work item 20"].firstMatch
+                    let lastTaskActions = app.buttons["Actions for Prepare work item 20"]
+                    for _ in 0..<15 where !lastTaskActions.isHittable {
+                        app.swipeUp()
+                        pause()
+                    }
+                    XCTAssertTrue(lastTask.exists)
+                    XCTAssertTrue(lastTask.isHittable)
+                    XCTAssertTrue(lastTaskActions.isHittable, "The floating capture button must not cover the last row's actions")
+                    XCTAssertFalse(app.staticTexts["Draft the Q1 roadmap"].isHittable)
+                    shoot("list-work-scrolled")
+                    app.swipeDown()
+                    pause()
+                }
                 app.navigationBars.buttons.firstMatch.tap()
                 pause()
             }
@@ -136,11 +166,25 @@ final class ScreenshotTests: XCTestCase {
         _ = app.staticTexts["Call the dentist"].waitForExistence(timeout: 5)
         app.buttons["More"].tap()
         app.buttons["Add Item"].tap()
-        let field = app.textFields["New Task"]
+        let field = app.textFields["composer.taskField"]
         XCTAssertTrue(field.waitForExistence(timeout: 3))
-        field.typeText("Pick up the dry cleaning")
+        let initialFieldHeight = field.frame.height
+        if environment["SCREENSHOT_TYPE"] == "large" {
+            let destination = app.descendants(matching: .any)["composer.destination"]
+            XCTAssertTrue(destination.waitForExistence(timeout: 3))
+            XCTAssertEqual(destination.label, "Adding to Inbox")
+            XCTAssertTrue(destination.isHittable)
+            XCTAssertGreaterThan(field.frame.width, 200)
+        }
+        let example = "Pick up dry cleaning after my appointment tomorrow"
+        field.typeText(example)
+        XCTAssertEqual(field.value as? String, example)
+        XCTAssertTrue(field.isHittable)
+        if environment["SCREENSHOT_TYPE"] == "large" {
+            XCTAssertGreaterThan(field.frame.height, initialFieldHeight)
+        }
         pause()
-        shoot("composer")
+        shoot(environment["SCREENSHOT_TYPE"] == "large" ? "composer-large-multiline" : "composer")
     }
 
     func testSheetScreens() async throws {
@@ -163,6 +207,12 @@ final class ScreenshotTests: XCTestCase {
             shoot("capture-typed")
             app.buttons["Add"].tap()
             Thread.sleep(forTimeInterval: 1.5)
+            let parsedTask = app.descendants(matching: .any)
+                .matching(NSPredicate(format: "label CONTAINS[c] %@", "Buy milk"))
+                .firstMatch
+            XCTAssertTrue(parsedTask.waitForExistence(timeout: 3))
+            XCTAssertTrue(parsedTask.label.contains("Tomorrow"), parsedTask.label)
+            XCTAssertFalse(parsedTask.label.localizedCaseInsensitiveContains("tomorrow at 5pm"), parsedTask.label)
             shoot("capture-result")
             app.buttons["Done"].tap()
             pause()
@@ -205,14 +255,20 @@ final class ScreenshotTests: XCTestCase {
         attachment.lifetime = .keepAlways
         add(attachment)
         guard let directory = screenshotDirectory else { return }
-        try? FileManager.default.createDirectory(atPath: directory, withIntermediateDirectories: true)
-        try? screenshot.pngRepresentation.write(to: URL(fileURLWithPath: directory).appendingPathComponent("\(name).png"))
+        do {
+            try FileManager.default.createDirectory(atPath: directory, withIntermediateDirectories: true)
+            try screenshot.pngRepresentation.write(to: URL(fileURLWithPath: directory).appendingPathComponent("\(name).png"))
+        } catch {
+            XCTFail("Could not save screenshot \(name) to \(directory): \(error)")
+        }
     }
 
     private func resetFixture() async throws {
         var request = URLRequest(url: try XCTUnwrap(URL(string: "http://127.0.0.1:\(fixturePort)/reset")))
         request.httpMethod = "POST"
-        request.httpBody = try JSONSerialization.data(withJSONObject: ["demo": true])
+        var fixtureOptions: [String: Any] = ["demo": true]
+        if environment["SCREENSHOT_TYPE"] == "large" { fixtureOptions["detailLong"] = true }
+        request.httpBody = try JSONSerialization.data(withJSONObject: fixtureOptions)
         _ = try await URLSession.shared.data(for: request)
     }
 }
