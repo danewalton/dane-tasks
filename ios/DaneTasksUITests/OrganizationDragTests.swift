@@ -7,7 +7,11 @@ final class OrganizationDragTests: XCTestCase {
 
     override func setUp() async throws {
         continueAfterFailure = false
-        _ = try await server("/reset", method: "POST")
+        _ = try await server(
+            "/reset",
+            method: "POST",
+            body: name.contains("Titles") ? ["demo": true, "long": true, "detailLong": true] : nil
+        )
         // The layout is a saved setting, so each test says which one it starts in. The toggle test
         // changes it itself, which a launch argument would hide.
         var arguments = ["-serverURL", "http://127.0.0.1:\(fixturePort)"]
@@ -26,7 +30,8 @@ final class OrganizationDragTests: XCTestCase {
         app.tabBars.buttons["Lists"].tap()
         if !cell("groceries").exists { cell("home").tap() }
         app.tabBars.buttons["Inbox"].tap()
-        XCTAssertTrue(text("Alpha").waitForExistence(timeout: 5))
+        let firstInboxTask = name.contains("Titles") ? "Call the dentist" : "Alpha"
+        XCTAssertTrue(text(firstInboxTask).waitForExistence(timeout: 5))
     }
 
     override func tearDown() {
@@ -48,6 +53,17 @@ final class OrganizationDragTests: XCTestCase {
         app.terminate()
         app.open(try XCTUnwrap(URL(string: "danetasks://today")))
         XCTAssertTrue(app.navigationBars["Today"].waitForExistence(timeout: 5))
+    }
+
+    func testTitlesStayPinnedWhenContentIsPulledAndScrolled() {
+        assertTitleStaysPinned("Inbox")
+        app.tabBars.buttons["Today"].tap()
+        assertTitleStaysPinned("Today")
+        app.tabBars.buttons["Lists"].tap()
+        assertTitleStaysPinned("Lists")
+
+        cell("work").tap()
+        assertTitleStaysPinned("Work")
     }
 
     func testInboxDropPersistsAndSurvivesRefresh() async throws {
@@ -349,6 +365,34 @@ final class OrganizationDragTests: XCTestCase {
 
     private func cell(_ id: String) -> XCUIElement {
         app.cells["organization-row-\(id)"]
+    }
+
+    private func assertTitleStaysPinned(_ title: String, file: StaticString = #filePath, line: UInt = #line) {
+        let navigationBar = app.navigationBars[title]
+        XCTAssertTrue(navigationBar.waitForExistence(timeout: 5), file: file, line: line)
+
+        func assertTitleIsInsideNavigationBar() {
+            let titleLabel = navigationBar.staticTexts[title].firstMatch
+            XCTAssertTrue(titleLabel.exists, file: file, line: line)
+            XCTAssertLessThanOrEqual(navigationBar.frame.height, 64, file: file, line: line)
+            XCTAssertGreaterThanOrEqual(titleLabel.frame.minY, navigationBar.frame.minY - 2, file: file, line: line)
+            XCTAssertLessThanOrEqual(titleLabel.frame.maxY, navigationBar.frame.maxY + 2, file: file, line: line)
+        }
+
+        assertTitleIsInsideNavigationBar()
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3))
+            .press(
+                forDuration: 0.01,
+                thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.6)),
+                withVelocity: .slow,
+                thenHoldForDuration: 1
+            )
+        assertTitleIsInsideNavigationBar()
+
+        app.swipeUp()
+        assertTitleIsInsideNavigationBar()
+        app.swipeDown()
+        assertTitleIsInsideNavigationBar()
     }
 
     private func refresh() async throws {

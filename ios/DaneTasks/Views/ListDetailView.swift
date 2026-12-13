@@ -9,7 +9,6 @@ struct ListContentView: View {
     @Environment(TaskStore.self) private var store
 
     let listID: String
-    var onScrollStateChanged: (Bool) -> Void = { _ in }
 
     @State private var showsCompleted = false
     @State private var newItemTarget: NewItemTarget?
@@ -77,7 +76,6 @@ struct ListContentView: View {
                 default: break
                 }
             },
-            scrollStateChanged: onScrollStateChanged,
             standaloneRow: { row in
                 if case .otherLists = row.content { return true }
                 return false
@@ -344,16 +342,13 @@ struct ListDetailView: View {
     @Environment(TaskStore.self) private var store
 
     let listID: String
-    @State private var isScrolled = false
 
     var body: some View {
         Group {
             if let list = store.state.list(id: listID) {
-                ListContentView(listID: listID, onScrollStateChanged: { isScrolled = $0 })
+                ListContentView(listID: listID)
                     .navigationTitle(list.name)
-                    .navigationBarTitleDisplayMode(isScrolled
-                        ? NavigationBarItem.TitleDisplayMode.inline
-                        : NavigationBarItem.TitleDisplayMode.large)
+                    .navigationBarTitleDisplayMode(.inline)
             } else {
                 ContentUnavailableView("List Not Found", systemImage: "questionmark.folder")
             }

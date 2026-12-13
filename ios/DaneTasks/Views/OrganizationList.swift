@@ -35,8 +35,6 @@ struct OrganizationList<Row: Identifiable, Drop: OrganizationDrop, Content: View
     var canSpringLoad: (Row) -> Bool = { _ in false }
     var springLoad: (Row) -> Void = { _ in }
     var select: (Row) -> Void = { _ in }
-    /// Reports whether the collection has scrolled far enough to collapse a large navigation title.
-    var scrollStateChanged: (Bool) -> Void = { _ in }
     /// Rows that should be visually separated from the grouped task rows.
     var standaloneRow: (Row) -> Bool = { _ in false }
     @ViewBuilder let content: (Row) -> Content
@@ -66,8 +64,6 @@ struct OrganizationList<Row: Identifiable, Drop: OrganizationDrop, Content: View
         private var gapAnchor: (id: String, point: CGPoint, size: CGSize, origin: CGPoint)?
         private var springTask: Task<Void, Never>?
         private var springID: String?
-        private var isPastTitleThreshold = false
-        private var titleScrollOrigin: CGFloat?
 
         private var rows: [Row] { rowsOverride ?? owner.rows }
         private var isBlocks: Bool { owner.layout == .blocks }
@@ -104,27 +100,6 @@ struct OrganizationList<Row: Identifiable, Drop: OrganizationDrop, Content: View
             }
             applyLayoutIfNeeded()
             render(animated: false)
-        }
-
-        override func scrollViewDidScroll(_ scrollView: UIScrollView) {
-            updateTitleScrollState()
-        }
-
-        override func viewDidLayoutSubviews() {
-            super.viewDidLayoutSubviews()
-            if titleScrollOrigin == nil {
-                titleScrollOrigin = -collectionView.adjustedContentInset.top
-                updateTitleScrollState()
-            }
-        }
-
-        private func updateTitleScrollState() {
-            guard let titleScrollOrigin else { return }
-            let threshold: CGFloat = 56
-            let isScrolled = collectionView.contentOffset.y > titleScrollOrigin + threshold
-            guard isScrolled != isPastTitleThreshold else { return }
-            isPastTitleThreshold = isScrolled
-            owner.scrollStateChanged(isScrolled)
         }
 
         func update(owner: OrganizationList) {

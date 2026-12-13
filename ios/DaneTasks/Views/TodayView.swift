@@ -15,6 +15,7 @@ struct TodayView: View {
         }
         .refreshable { await store.refresh() }
         .navigationTitle("Today")
+        .navigationBarTitleDisplayMode(.inline)
         .captureButton()
         .confirmationDialog(
             pendingReschedule?.title ?? "",

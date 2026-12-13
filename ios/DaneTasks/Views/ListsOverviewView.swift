@@ -14,7 +14,6 @@ struct ListsOverviewView: View {
     @State private var renamingFolder: TaskFolder?
     @State private var renameText = ""
     @State private var openedListID: String?
-    @State private var isScrolled = false
     /// Collapsed folder IDs, joined with commas. IDs are ULIDs, so they never contain a comma.
     @AppStorage("collapsedFolders") private var collapsedRaw = ""
 
@@ -87,13 +86,10 @@ struct ListsOverviewView: View {
                 if case .folder = row.kind { toggleCollapsed(row.id) }
                 else { openedListID = row.id }
             },
-            scrollStateChanged: { isScrolled = $0 },
             content: rowView
         )
         .navigationTitle("Lists")
-        .navigationBarTitleDisplayMode(isScrolled
-            ? NavigationBarItem.TitleDisplayMode.inline
-            : NavigationBarItem.TitleDisplayMode.large)
+        .navigationBarTitleDisplayMode(.inline)
         .navigationDestination(item: $openedListID) { id in
             if id == store.state.inbox?.id {
                 InboxContentView()
