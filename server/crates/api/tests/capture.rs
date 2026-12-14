@@ -124,13 +124,20 @@ async fn capture_preview_does_not_save_and_commit_uses_reviewed_fields() {
     assert_eq!(preview.items[0].list_id, work.id);
     assert_eq!(preview.items[0].section_id, Some(section.id.clone()));
     assert_eq!(
-        preview.items[0].due_at.unwrap().to_string(),
+        preview.items[0]
+            .due_at
+            .expect("preview has a due date")
+            .to_string(),
         "2026-03-02T15:00:00Z"
     );
     assert!(app.state().await.items.is_empty());
 
     let mut reviewed = preview.items;
-    reviewed[0].due_at = Some("2026-03-03T18:30:00Z".parse::<Timestamp>().unwrap());
+    reviewed[0].due_at = Some(
+        "2026-03-03T18:30:00Z"
+            .parse::<Timestamp>()
+            .expect("valid timestamp"),
+    );
     let response: CaptureResponse = app
         .post(
             "/api/capture",
@@ -150,7 +157,10 @@ async fn capture_preview_does_not_save_and_commit_uses_reviewed_fields() {
     assert_eq!(response.items[0].list_id, work.id);
     assert_eq!(response.items[0].section_id, Some(section.id));
     assert_eq!(
-        response.items[0].due_at.unwrap().to_string(),
+        response.items[0]
+            .due_at
+            .expect("saved item has a due date")
+            .to_string(),
         "2026-03-03T18:30:00Z"
     );
     assert_eq!(

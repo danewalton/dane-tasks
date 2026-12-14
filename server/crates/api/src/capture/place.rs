@@ -64,7 +64,7 @@ impl<'a> Places<'a> {
     }
 
     /// Validates reviewed item destinations against the current database snapshot.
-    pub(super) fn from_preview(
+    pub(super) fn items_from_preview(
         &self,
         items: Vec<CapturePreviewItem>,
         timezone: Tz,

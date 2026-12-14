@@ -207,7 +207,7 @@ pub(crate) async fn run(
     let (new_items, warning) = if let Some(preview_items) = preview_items {
         (
             places
-                .from_preview(preview_items, timezone, raw_input)
+                .items_from_preview(preview_items, timezone, raw_input)
                 .map_err(CaptureError::InvalidPreview)?,
             None,
         )

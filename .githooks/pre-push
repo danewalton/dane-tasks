@@ -1,0 +1,61 @@
+#!/bin/sh
+# Runs the same checks as the `test` job in .github/workflows/publish-server.yml,
+# so a push to main doesn't fail to publish the server image.
+# Enable once per clone with: git config core.hooksPath .githooks
+# Skip in an emergency with: git push --no-verify
+set -eu
+
+repo=$(git rev-parse --show-toplevel)
+cd "$repo"
+
+paths='server deploy .dockerignore .github/workflows/publish-server.yml'
+zero=0000000000000000000000000000000000000000
+needs_checks=no
+pushed_sha=
+
+while read -r local_ref local_sha remote_ref remote_sha; do
+    [ "$local_sha" = "$zero" ] && continue # deleting a branch
+    if [ "$remote_sha" = "$zero" ] || ! git cat-file -e "$remote_sha" 2>/dev/null; then
+        needs_checks=yes # new branch or unknown remote state
+        pushed_sha=$local_sha
+        break
+    fi
+    # shellcheck disable=SC2086
+    if [ -n "$(git diff --name-only "$remote_sha" "$local_sha" -- $paths)" ]; then
+        needs_checks=yes
+        pushed_sha=$local_sha
+        break
+    fi
+done
+
+if [ "$needs_checks" = no ]; then
+    echo "pre-push: no server or deploy changes; skipping server checks."
+    exit 0
+fi
+
+# The checks run on the working tree, so it must match what is being pushed.
+# shellcheck disable=SC2086
+if [ -n "$(git diff --name-only HEAD "$pushed_sha" -- $paths)" ]; then
+    echo "pre-push: check out the branch you're pushing first; the checks run on the working tree." >&2
+    exit 1
+fi
+# shellcheck disable=SC2086
+if [ -n "$(git status --porcelain -- $paths)" ]; then
+    echo "pre-push: commit or stash your server/deploy changes first; the checks run on the working tree." >&2
+    git status --short -- $paths >&2
+    exit 1
+fi
+
+echo "pre-push: running browser tests..."
+node --test server/crates/api/tests/app-ui.test.cjs
+
+echo "pre-push: running NAS updater tests..."
+python3 -B -m unittest discover -s deploy/tests
+
+cd server
+echo "pre-push: running Rust tests..."
+cargo test --locked --workspace --all-targets
+echo "pre-push: running Clippy..."
+cargo clippy --locked --workspace --all-targets -- -D warnings
+
+echo "pre-push: server checks passed."

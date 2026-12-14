@@ -169,3 +169,13 @@ With the iOS app installed, use its built-in Shortcuts actions. For an HTTP shor
 
 1. Read [docs/architecture.md](./docs/architecture.md) for the shared schema and API contract.
 2. Read [plan/README.md](./plan/README.md) for the component build order and worker guidelines, then delegate each `plan/0X-*.md` file to a sub-worker.
+
+## Check before you push
+
+Pushes to `main` publish a new server image only if the server checks pass. To run the same checks on your computer before a push, turn on the shared Git hook once per clone:
+
+```sh
+git config core.hooksPath .githooks
+```
+
+The hook runs the browser tests, the NAS updater tests, `cargo test`, and Clippy when a push changes `server/` or `deploy/`. It skips them for other changes, such as iOS-only pushes. Commit or stash your server changes before pushing, because the checks use the files in your folder. To skip the hook once, run `git push --no-verify`.
